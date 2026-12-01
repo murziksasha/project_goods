@@ -113,13 +113,16 @@ export const buildSerializedProductLineItem = ({
   product,
   price,
   warrantyPeriod,
+  catalogProductId,
 }: {
   product: Product;
   price: number;
   warrantyPeriod: number;
+  catalogProductId?: string;
 }) => ({
   kind: 'product' as const,
   productId: product.id,
+  ...(catalogProductId ? { catalogProductId } : {}),
   name: product.name,
   price,
   quantity: 1,

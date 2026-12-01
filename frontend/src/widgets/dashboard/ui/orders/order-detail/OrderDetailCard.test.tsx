@@ -419,7 +419,7 @@ const buildCardElement = ({
     itemId: string,
     itemIndex: number | undefined,
     nextItems: Omit<OrderLineItem, 'id'>[],
-  ) => void;
+  ) => Promise<boolean> | void;
   onUpdateLineItem?: (
     itemId: string,
     itemIndex: number | undefined,
@@ -435,7 +435,7 @@ const buildCardElement = ({
         | 'serialNumbers'
       >
     >,
-  ) => void;
+  ) => Promise<boolean> | void;
   onRemoveLineItem?: (itemId: string, itemIndex?: number) => void;
   onDiscountChange?: (discount: {
     mode: 'percent' | 'amount';
@@ -2158,8 +2158,163 @@ describe('OrderDetailCard product entry', () => {
           quantity: 1,
           serialNumbers: ['S000004'],
         }),
+        expect.objectContaining({
+          kind: 'product',
+          productId: undefined,
+          name: 'TerraE 30E INR18650 2900mAh',
+          price: 88,
+          quantity: 1,
+          warrantyPeriod: 6,
+          serialNumbers: [],
+        }),
       ],
     );
+  });
+
+  it('preserves catalogProductId and unbound remainder on partial split, and skips success toast when save fails', async () => {
+    const onReplaceLineItem = vi.fn(async () => false);
+    const onSuccess = vi.fn();
+    const stockProducts = [
+      product({ id: 'product-1', serialNumber: 'S000003' }),
+      product({ id: 'product-2', serialNumber: 'S000004' }),
+    ];
+    getProductsMock.mockImplementation(async () => stockProducts);
+
+    renderCard({
+      products: stockProducts,
+      catalogProducts: [],
+      onReplaceLineItem,
+      onSuccess,
+      lineItems: [
+        {
+          id: 'line-item-1',
+          kind: 'product',
+          productId: undefined,
+          catalogProductId: 'catalog-1',
+          name: 'TerraE 30E INR18650 2900mAh',
+          price: 37,
+          quantity: 3,
+          warrantyPeriod: 6,
+          serialNumbers: [],
+        },
+      ],
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Serials\s*0\/3/i }),
+    );
+    const modal = await waitForSerialBindModal();
+    await waitFor(() => {
+      expect(
+        within(modal).getByRole('button', { name: /\[ \] S000003/i }),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(
+      within(modal).getByRole('button', { name: /\[ \] S000003/i }),
+    );
+    fireEvent.click(
+      within(modal).getByRole('button', { name: 'Save' }),
+    );
+
+    await waitFor(() => {
+      expect(onReplaceLineItem).toHaveBeenCalledWith(
+        'line-item-1',
+        undefined,
+        [
+          expect.objectContaining({
+            kind: 'product',
+            productId: 'product-1',
+            catalogProductId: 'catalog-1',
+            price: 37,
+            quantity: 1,
+            serialNumbers: ['S000003'],
+          }),
+          expect.objectContaining({
+            kind: 'product',
+            productId: undefined,
+            catalogProductId: 'catalog-1',
+            price: 37,
+            quantity: 2,
+            warrantyPeriod: 6,
+            serialNumbers: [],
+          }),
+        ],
+      );
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('keeps multi-quantity line intact when saving zero selected serials', async () => {
+    const onReplaceLineItem = vi.fn();
+    const onUpdateLineItem = vi.fn(async () => true);
+    const onSuccess = vi.fn();
+    const stockProducts = [
+      product({ id: 'product-1', serialNumber: 'S000003' }),
+    ];
+    getProductsMock.mockImplementation(async () => stockProducts);
+
+    renderCard({
+      products: stockProducts,
+      catalogProducts: [],
+      onReplaceLineItem,
+      onUpdateLineItem,
+      onSuccess,
+      lineItems: [
+        {
+          id: 'line-item-1',
+          kind: 'product',
+          productId: undefined,
+          name: 'TerraE 30E INR18650 2900mAh',
+          price: 37,
+          quantity: 3,
+          warrantyPeriod: 6,
+          serialNumbers: [],
+        },
+      ],
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Serials\s*0\/3/i }),
+    );
+    const modal = await waitForSerialBindModal();
+    fireEvent.click(
+      within(modal).getByRole('button', { name: 'Save' }),
+    );
+
+    expect(onReplaceLineItem).not.toHaveBeenCalled();
+    expect(onUpdateLineItem).toHaveBeenCalledWith(
+      'line-item-1',
+      undefined,
+      {
+        productId: undefined,
+        serialNumbers: [],
+      },
+    );
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledWith('Serial numbers updated.');
+    });
+  });
+
+  it('disables Serials button in read-only mode even when serials are bound', () => {
+    renderCard({
+      isReadOnly: true,
+      lineItems: [
+        {
+          id: 'line-item-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'TerraE 30E INR18650 2900mAh',
+          price: 88,
+          quantity: 1,
+          warrantyPeriod: 6,
+          serialNumbers: ['S000003'],
+        },
+      ],
+    });
+
+    expect(
+      screen.getByRole('button', { name: /Serials\s*1\/1/i }),
+    ).toBeDisabled();
   });
 
   it('clears productId when bound serials are removed from a single line item', async () => {

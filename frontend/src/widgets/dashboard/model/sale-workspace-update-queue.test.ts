@@ -119,20 +119,24 @@ describe('createSaleWorkspaceUpdateQueue', () => {
       onError,
     });
 
-    queue.enqueue('sale-1', () => ({
+    const firstResult = queue.enqueue('sale-1', () => ({
       lineItems: patchLineItemsById(current.lineItems, 'item-1', undefined, {
         price: 1,
       }),
     }));
-    queue.enqueue('sale-1', (latest) => ({
+    const secondResult = queue.enqueue('sale-1', (latest) => ({
       lineItems: patchLineItemsById(latest.lineItems, 'item-1', undefined, {
         price: 250,
       }),
     }));
+    const skippedResult = queue.enqueue('sale-1', () => null);
 
     await vi.waitFor(() => {
       expect(persist).toHaveBeenCalledTimes(2);
     });
+    expect(await firstResult).toBe(false);
+    expect(await secondResult).toBe(true);
+    expect(await skippedResult).toBe(false);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(persist.mock.calls[1]?.[1].lineItems?.[0]?.price).toBe(250);
   });
