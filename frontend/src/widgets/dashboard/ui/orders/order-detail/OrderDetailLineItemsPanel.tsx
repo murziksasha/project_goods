@@ -150,7 +150,7 @@ export interface OrderDetailLineItemsPanelProps {
     itemId: string,
     itemIndex: number | undefined,
     items: Array<Omit<OrderLineItem, 'id'>>,
-  ) => void;
+  ) => Promise<boolean> | void;
   onRemoveItem: (itemId: string, itemIndex?: number) => void;
   onUpdateItem: (
     itemId: string,
@@ -173,7 +173,7 @@ export interface OrderDetailLineItemsPanelProps {
         | 'unitCostOverride'
       >
     >,
-  ) => void;
+  ) => Promise<boolean> | void;
   onReturnItem: (item: OrderLineItem) => void;
   paidAmount: number;
   discount: ReturnType<typeof getDiscount>;
@@ -624,8 +624,13 @@ export const OrderDetailLineItemsPanel: React.FC<
     }
   };
 
-  const handleSerialBindSave = (uniqueSerials: string[]) => {
+  const handleSerialBindSave = async (uniqueSerials: string[]) => {
     if (!serialsEditingItem) return;
+
+    if (isReadOnly) {
+      onError(t('orders.messages.errors.editingBlocked'));
+      return;
+    }
 
     if (uniqueSerials.length > serialsEditingItem.quantity) {
       onError(t('orders.messages.errors.serialCountExceedsQty'));
@@ -683,48 +688,91 @@ export const OrderDetailLineItemsPanel: React.FC<
       return;
     }
 
+    const editingItemId = serialsEditingItem.id;
+
+    if (uniqueSerials.length === 0) {
+      const saveResult = onUpdateItem(editingItemId, undefined, {
+        productId: undefined,
+        serialNumbers: [],
+      });
+      setSerialsEditingItem(null);
+      if ((await saveResult) !== false) {
+        onSuccess(t('orders.messages.success.serialsUpdated'));
+      }
+      return;
+    }
+
     const shouldSplitSerializedLine =
       serialsEditingItem.quantity > 1 || uniqueSerials.length > 1;
     if (shouldSplitSerializedLine) {
-      onReplaceItem(
-        serialsEditingItem.id,
-        undefined,
-        serialProducts.map(({ serial, product }) => ({
-          ...(product
+      const nextSplitItems: Array<Omit<OrderLineItem, 'id'>> =
+        serialProducts.map(({ serial, product }) =>
+          product
             ? buildSerializedProductLineItem({
                 product,
                 price: serialsEditingItem.price,
                 warrantyPeriod: serialsEditingItem.warrantyPeriod,
+                catalogProductId: serialsEditingItem.catalogProductId,
               })
             : {
                 kind: 'product' as const,
                 productId: undefined,
+                ...(serialsEditingItem.catalogProductId
+                  ? {
+                      catalogProductId:
+                        serialsEditingItem.catalogProductId,
+                    }
+                  : {}),
                 name: serialsEditingItem.name,
                 price: serialsEditingItem.price,
                 quantity: 1,
                 warrantyPeriod: serialsEditingItem.warrantyPeriod,
                 serialNumbers: [serial],
-              }),
-        })),
+              },
+        );
+      const remainingQuantity =
+        serialsEditingItem.quantity - uniqueSerials.length;
+      if (remainingQuantity > 0) {
+        nextSplitItems.push({
+          kind: 'product',
+          productId: undefined,
+          ...(serialsEditingItem.catalogProductId
+            ? {
+                catalogProductId: serialsEditingItem.catalogProductId,
+              }
+            : {}),
+          name: serialsEditingItem.name,
+          price: serialsEditingItem.price,
+          quantity: remainingQuantity,
+          warrantyPeriod: serialsEditingItem.warrantyPeriod,
+          serialNumbers: [],
+        });
+      }
+
+      const saveResult = onReplaceItem(
+        editingItemId,
+        undefined,
+        nextSplitItems,
       );
-      onSuccess(t('orders.messages.success.serialsUpdated'));
       setSerialsEditingItem(null);
+      if ((await saveResult) !== false) {
+        onSuccess(t('orders.messages.success.serialsUpdated'));
+      }
       return;
     }
 
-    onUpdateItem(serialsEditingItem.id, undefined, {
+    const saveResult = onUpdateItem(editingItemId, undefined, {
       productId:
-        uniqueSerials.length > 0
-          ? (serialProducts[0]?.product?.id ??
-            serialsEditingItem.productId)
-          : undefined,
+        serialProducts[0]?.product?.id ?? serialsEditingItem.productId,
       name:
         serialProducts[0]?.product?.name ?? serialsEditingItem.name,
       quantity: 1,
       serialNumbers: uniqueSerials,
     });
-    onSuccess(t('orders.messages.success.serialsUpdated'));
     setSerialsEditingItem(null);
+    if ((await saveResult) !== false) {
+      onSuccess(t('orders.messages.success.serialsUpdated'));
+    }
   };
 
   const handleCreateSupplier = async (
@@ -2371,16 +2419,13 @@ export const OrderDetailLineItemsPanel: React.FC<
                       >
                         {(() => {
                           const isProduct = item.kind === 'product';
-                          const hasBoundSerials =
-                            (item.serialNumbers ?? []).length > 0;
                           const canDirectRemove =
                             canDirectRemoveProductItem(item);
                           const canReturnIssued =
                             canReturnIssuedProductItem(item);
                           const canRemoveService =
                             canRemoveServiceItem(item);
-                          const canOpenSerials =
-                            !isReadOnly || hasBoundSerials;
+                          const canOpenSerials = !isReadOnly;
                           const actionDisabled = isProduct
                             ? !canDirectRemove && !canReturnIssued
                             : !canRemoveService;
@@ -2803,7 +2848,9 @@ export const OrderDetailLineItemsPanel: React.FC<
           isSuppliersLoading={isSuppliersLoading}
           onClose={() => setSerialsEditingItem(null)}
           onOrder={() => void openSupplierOrderModalForSerialItem()}
-          onSave={handleSerialBindSave}
+          onSave={(selectedSerials) =>
+            void handleSerialBindSave(selectedSerials)
+          }
           onError={onError}
           onOpenSupplierOrder={onOpenSupplierOrder}
         />

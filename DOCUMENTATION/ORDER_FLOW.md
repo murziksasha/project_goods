@@ -263,7 +263,7 @@ The Orders, Sales, and Supplier Order tabs show the same count chip as the Kanba
 - In order card `Save changes`, status change follows the same rules as in Orders list:
   - `issued` is blocked while attached product line items have unpaid balance.
   - `client rejected` and `issued without repair` are blocked while any product line has a bound warehouse serial number.
-- In order card product lines, `Serials x/y` remains openable for an already bound serial even when the product block is otherwise read-only, so the serialized stock binding can be inspected or cleared. Bind-modal candidate row: [WAREHOUSE_FLOW.md §4.3.2](./WAREHOUSE_FLOW.md#432-bind-modal-candidate-row-purchase-price--supplier-order).
+- In order card product lines, `Serials x/y` is disabled while the product block is read-only (non-editable/final statuses block all product/serial movements; issued bound stock uses the `Return` flow). Bind-modal candidate row: [WAREHOUSE_FLOW.md §4.3.2](./WAREHOUSE_FLOW.md#432-bind-modal-candidate-row-purchase-price--supplier-order).
 - Identical product lines in `Products` (same `catalogProductId` or normalized name) collapse into a UI group; persistence stays one row per serial. Spec: [ORDER_CARD.md](./ORDER_CARD.md) / [SALE_CARD.md](./SALE_CARD.md).
 - Print tables (`{{products_table}}`, `{{invoice_items_table}}`) also collapse identical products, but **only when unit price matches**. Same name / different serials / different price stay separate print rows. Spec: [PRINT_FORMS_SPEC.md](./PRINT_FORMS_SPEC.md#line-items-grouping-products).
 - If saved status is NOT one of final issued statuses:
