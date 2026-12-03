@@ -116,7 +116,7 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 | `GET /sales` | `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. |
 | `POST /sales/stock-links` | Same read set as `GET /sales`. |
 | `POST /sales`, `PUT /sales/:saleId`, `DELETE /sales/:saleId` | `orders.manage` for repair orders; `sales.manage` for product sales. |
-| `PATCH /sales/:saleId/workspace` (comment-only) | `orders.chat`. |
+| `PATCH /sales/:saleId/workspace` (comment-only) | `orders.chat`. Body `{ timeline: [newManualEntry], expectedUpdatedAt }`; appended without the version check, never overwrites history ([STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md#sale-write-concurrency)). |
 | `PATCH /sales/:saleId/workspace` (status-only to `away`) | Any sale-read permission: `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. |
 | `PATCH /sales/:saleId/workspace` (repair status/master-only) | `kanban.use` or `orders.manage`. |
 | `PATCH /sales/:saleId/workspace` (other changes) | `orders.manage` or `sales.manage` by sale kind. |

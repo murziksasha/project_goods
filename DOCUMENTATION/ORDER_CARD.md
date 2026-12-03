@@ -101,6 +101,8 @@ Updated 2026-11-18 (chips UX; the earlier pencil / Cancel / Save editor is remov
 - Manually entered comments use green text and are allowed only for employees with `orders.chat`.
 - New timeline entries store explicit source: `manual` for composer comments and `system` for generated actions. Legacy entries without source keep the existing message-text fallback.
 - Messages are grouped by date with separator lines in the format `-------------- DD/MM/YYYY-------` (e.g. `-------------- 28/06/2026-------`) shown above each day's entries in the live feed.
+- **History is append-only (2026-12-03).** Live feed / order history is never overwritten: each action sends only its new entry, the server adds it with `$push`, and entries already stored are never removed or replaced, even when a window holds a stale card or a compact list row without the timeline. Comments sent at the same time from several windows are all kept (comment-only saves skip the version check). Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
+- **Multi-window edits.** Every other card save (line items, status, master, note, kit, payment) is version-checked. When another window changed the order first, the save is rejected (409), the card reloads the latest version and shows the conflict message; the user repeats the action. The add-item row keeps the typed name/price until the save succeeds. Open cards refresh on live events from other windows.
 
 ## Products Section
 

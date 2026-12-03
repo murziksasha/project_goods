@@ -166,6 +166,8 @@ Related: [SALE_FLOW.md](./SALE_FLOW.md) · [ORDER_CARD.md](./ORDER_CARD.md) · [
 - System-generated messages keep system styling.
 - Manually entered `Live feed` comments use green text.
 - New timeline entries store explicit source: `manual` for composer comments and `system` for generated actions. Legacy entries without source keep the existing message-text fallback.
+- **History is append-only (2026-12-03).** Live feed / order history is never overwritten: each action sends only its new entry, the server adds it with `$push`, and entries already stored are never removed or replaced, even when a window holds a stale card or a compact list row without the timeline. Comments sent at the same time from several windows are all kept (comment-only saves skip the version check). Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
+- Multi-window rules (409 reload, version-checked saves) are the same as for repair cards: [ORDER_CARD.md → Live Feed](./ORDER_CARD.md#live-feed).
 
 ## Sale Status Mapping
 
