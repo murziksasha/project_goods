@@ -1348,10 +1348,10 @@ export const OrderDetailLineItemsPanel: React.FC<
     };
   }, [kind, items]);
 
-  const applyProductSuggestion = (
+  const applyProductSuggestion = async (
     suggestion: ProductEntrySuggestion,
   ) => {
-    if (isReadOnly) return;
+    if (isReadOnly || isSubmittingItemRef.current) return;
     if (suggestion.type === 'catalog') {
       const matchingStock = findSelectableStockProductByName({
         products,
@@ -1400,13 +1400,22 @@ export const OrderDetailLineItemsPanel: React.FC<
     const serial = normalizeSerialNumber(product.serialNumber);
 
     if (serial) {
-      onAddItem({
-        ...buildSerializedProductLineItem({
-          product,
-          price: suggestedPrice,
-          warrantyPeriod: 0,
-        }),
-      });
+      // Quick add of a serialized unit: same rule as submitItem — clear the
+      // row only after the save succeeded; keep it on failure (e.g. 409).
+      isSubmittingItemRef.current = true;
+      let added: boolean | void;
+      try {
+        added = await onAddItem({
+          ...buildSerializedProductLineItem({
+            product,
+            price: suggestedPrice,
+            warrantyPeriod: 0,
+          }),
+        });
+      } finally {
+        isSubmittingItemRef.current = false;
+      }
+      if (added === false) return;
       setName('');
       setPrice('');
       setQuantity('1');
@@ -2689,7 +2698,7 @@ export const OrderDetailLineItemsPanel: React.FC<
                   canReorder={canManageOrders && !isReadOnly}
                   isFirst={index === 0}
                   isLast={index === productSuggestions.length - 1}
-                  onSelect={() => applyProductSuggestion(suggestion)}
+                  onSelect={() => void applyProductSuggestion(suggestion)}
                   onMoveUp={() =>
                     productReorder.moveItem(index, 'up')
                   }

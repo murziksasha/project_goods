@@ -159,7 +159,7 @@ Applies to every write of a Sale document (order/sale card, payment, refund, ret
 - `useSaleDetail` / `useSaleByIdQuery` and `replaceSaleInState` never replace a cached card with an older `updatedAt` (a GET started before a save cannot undo the save). A compact list row (no timeline) with the same version keeps the card's live feed.
 - On 409 from the workspace queue, payment or refund, the card reloads (`GET /sales/:id`), the queue's latest snapshot is updated and `dashboard.actions.errors.optimisticConflict` is shown. The user repeats the action on fresh data.
 - Workspace payloads carry only **new** timeline entries (`timeline: [entry]`); they never rebuild `[entry, ...sale.timeline]` from a possibly stale or compact copy.
-- The add-item row clears only when the save succeeded (`onAddLineItem` resolves `true`); after a failed or conflicting save the typed name and price stay.
+- Every add path in the line-items panel (the add row via **Add** / Enter, and the quick add of a serialized stock unit picked from a product suggestion) waits for the save: the input is cleared only after a successful save (`onAddLineItem` resolves `true`); on failure or 409 the typed name / price / search stay in the row; repeat clicks or Enter while the add is still saving are ignored (no duplicate lines).
 
 ### Manual check with two windows
 
