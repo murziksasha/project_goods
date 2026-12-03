@@ -4,7 +4,7 @@ import { Product } from '../product/model';
 import * as financeService from '../finance/service';
 import { Sale } from './model';
 import { returnSale, returnSaleLineItemToStock } from './service';
-import { leanResult, withFormatSaleFields } from './test-helpers';
+import { leanResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 
 const lineItem = {
   id: 'li-1',
@@ -48,15 +48,17 @@ const installSpies = () => {
   vi.spyOn(Sale, 'findById').mockImplementation(
     () => leanResult(currentSale) as never,
   );
-  vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation(
-    (_id: unknown, update: any) =>
-      leanResult(
+  vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, currentSale);
+      return leanResult(
         withFormatSaleFields({
           ...currentSale,
           ...update,
           lineItems: update.lineItems ?? currentSale.lineItems,
         }),
-      ) as never,
+      ) as never;
+    },
   );
   vi.spyOn(Product, 'findByIdAndUpdate').mockReturnValue(
     leanResult({
@@ -95,7 +97,7 @@ describe('returnSaleLineItemToStock', () => {
       },
       { returnDocument: 'before' },
     );
-    expect(Sale.findByIdAndUpdate).toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).toHaveBeenCalled();
   });
 
   it('keeps return-to-stock flow working for sale orders', async () => {
@@ -107,7 +109,7 @@ describe('returnSaleLineItemToStock', () => {
       author: 'QA',
     });
 
-    expect(Sale.findByIdAndUpdate).toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).toHaveBeenCalled();
   });
 });
 

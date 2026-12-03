@@ -4,7 +4,8 @@ import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import { createFinanceTransaction } from '../finance/service';
-import { HttpError } from '../../shared/lib/errors';
+import { updateSaleAtomicallyWithRebase } from './atomic-write';
+import { assertNotStale, HttpError } from '../../shared/lib/errors';
 import {
   assertEmployeeCanTransactWithCashbox,
   type EmployeeCashboxActor,
@@ -125,6 +126,7 @@ export const acceptSalePayment = async (
     targetStatus?: unknown;
     author?: unknown;
     issuedById?: unknown;
+    expectedUpdatedAt?: unknown;
   },
   actor?: EmployeeCashboxActor | null,
 ) => {
@@ -134,6 +136,8 @@ export const acceptSalePayment = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  // Reject payments started from a stale card before any money is booked.
+  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
 
   const action = normalizePaymentAction(payload.action);
   const targetStatus = normalizePaymentTargetStatus(payload.targetStatus);
@@ -195,10 +199,8 @@ export const acceptSalePayment = async (
       ? await resolveActiveEmployee(issuedById, 'issuedById')
       : null;
 
-  let nextPaymentHistory = (sale.paymentHistory ??
-    []) as unknown as SalePaymentHistoryEntryValue[];
-  let nextTimeline = (sale.timeline ??
-    []) as unknown as SaleTimelineEntryValue[];
+  const newPaymentHistory: SalePaymentHistoryEntryValue[] = [];
+  let newTimeline: SaleTimelineEntryValue[] = [];
 
   assertWorkspaceState(
     sale.kind,
@@ -222,20 +224,17 @@ export const acceptSalePayment = async (
       category: 'client_payment',
     });
     const cashboxName = transaction.toCashbox?.name ?? 'Cashbox';
-    nextPaymentHistory = [
-      {
-        id: randomUUID(),
-        type: 'deposit' as const,
-        paymentMethod,
-        amount,
-        cashboxId,
-        cashboxName,
-        author,
-        createdAt,
-      },
-      ...nextPaymentHistory,
-    ];
-    nextTimeline = [
+    newPaymentHistory.unshift({
+      id: randomUUID(),
+      type: 'deposit' as const,
+      paymentMethod,
+      amount,
+      cashboxId,
+      cashboxName,
+      author,
+      createdAt,
+    });
+    newTimeline = [
       {
         id: randomUUID(),
         kind: 'system',
@@ -243,12 +242,12 @@ export const acceptSalePayment = async (
         message: `${author} accepted ${amount} UAH to ${cashboxName} (${paymentMethod}).`,
         createdAt,
       },
-      ...nextTimeline,
+      ...newTimeline,
     ];
   }
 
   if (nextStatus !== sale.status) {
-    nextTimeline = [
+    newTimeline = [
       {
         id: randomUUID(),
         kind: 'system',
@@ -256,7 +255,7 @@ export const acceptSalePayment = async (
         message: `${author} changed status to "${nextStatus}".`,
         createdAt,
       },
-      ...nextTimeline,
+      ...newTimeline,
     ];
   }
 
@@ -294,33 +293,35 @@ export const acceptSalePayment = async (
     await applyStockDeltas(stockDeltas);
     stockDeltasApplied = true;
 
-    const updateDoc: Record<string, unknown> = {
+    const issuedBySnapshot =
+      shouldSetIssuedBy && issuedBy
+        ? { name: issuedBy.name, role: issuedBy.role }
+        : undefined;
+    const set: Record<string, unknown> = {
       status: nextStatus,
       paidAmount: nextPaidAmount,
       issuedBy: shouldSetIssuedBy ? issuedBy?._id ?? null : null,
-      issuedBySnapshot:
-        shouldSetIssuedBy && issuedBy
-          ? { name: issuedBy.name, role: issuedBy.role }
-          : undefined,
-      paymentHistory: nextPaymentHistory,
-      timeline: nextTimeline,
+      ...(issuedBySnapshot ? { issuedBySnapshot } : {}),
       firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
       completedAt: nextCompletedAt,
       statusTransitions: nextStatusTransitions,
     };
     if ((sale.lineItems ?? []).length > 0) {
-      updateDoc.lineItems = preparedCosts.lineItems;
+      set.lineItems = preparedCosts.lineItems;
     }
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      updateDoc,
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
-
-    if (!updatedSale) {
-      throw new HttpError(404, 'Sale not found.');
-    }
+      snapshot: sale,
+      update: {
+        set,
+        unset: issuedBySnapshot ? [] : ['issuedBySnapshot'],
+        prepend: {
+          paymentHistory: newPaymentHistory,
+          timeline: newTimeline,
+        },
+      },
+    });
 
     return formatSale(updatedSale, {
       includeCosts:
@@ -348,6 +349,7 @@ export const refundSalePayment = async (
     amount?: unknown;
     author?: unknown;
     issuedById?: unknown;
+    expectedUpdatedAt?: unknown;
   },
   actor?: EmployeeCashboxActor | null,
 ) => {
@@ -357,6 +359,8 @@ export const refundSalePayment = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  // Reject payments started from a stale card before any money is booked.
+  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
 
   const currentPaidAmount = sale.paidAmount ?? 0;
   const amount = normalizeMoneyAmount(payload.amount, 'Refund amount');
@@ -413,7 +417,7 @@ export const refundSalePayment = async (
     category: 'client_refund',
   });
   const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
-  const nextPaymentHistory = [
+  const newPaymentHistory = [
     {
       id: randomUUID(),
       type: 'refund' as const,
@@ -424,9 +428,8 @@ export const refundSalePayment = async (
       author,
       createdAt,
     },
-    ...(sale.paymentHistory ?? []),
   ];
-  const nextTimeline = [
+  const newTimeline = [
     ...(shouldDowngradeIssuedStatus
       ? [
           {
@@ -445,7 +448,6 @@ export const refundSalePayment = async (
       message: `${author} refunded ${amount} UAH from ${cashboxName}.`,
       createdAt,
     },
-    ...(sale.timeline ?? []),
   ];
 
   const saleAny = sale as unknown as {
@@ -482,33 +484,35 @@ export const refundSalePayment = async (
     await applyStockDeltas(stockDeltas);
     stockDeltasApplied = true;
 
-    const updateDoc: Record<string, unknown> = {
+    const issuedBySnapshot =
+      shouldSetIssuedBy && issuedBy
+        ? { name: issuedBy.name, role: issuedBy.role }
+        : undefined;
+    const set: Record<string, unknown> = {
       status: nextStatus,
       paidAmount: nextPaidAmount,
       issuedBy: shouldSetIssuedBy ? issuedBy?._id ?? null : null,
-      issuedBySnapshot:
-        shouldSetIssuedBy && issuedBy
-          ? { name: issuedBy.name, role: issuedBy.role }
-          : undefined,
-      paymentHistory: nextPaymentHistory,
-      timeline: nextTimeline,
+      ...(issuedBySnapshot ? { issuedBySnapshot } : {}),
       firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
       completedAt: nextCompletedAt,
       statusTransitions: nextStatusTransitions,
     };
     if ((sale.lineItems ?? []).length > 0) {
-      updateDoc.lineItems = preparedCosts.lineItems;
+      set.lineItems = preparedCosts.lineItems;
     }
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      updateDoc,
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
-
-    if (!updatedSale) {
-      throw new HttpError(404, 'Sale not found.');
-    }
+      snapshot: sale,
+      update: {
+        set,
+        unset: issuedBySnapshot ? [] : ['issuedBySnapshot'],
+        prepend: {
+          paymentHistory: newPaymentHistory,
+          timeline: newTimeline,
+        },
+      },
+    });
 
     return formatSale(updatedSale, {
       includeCosts:

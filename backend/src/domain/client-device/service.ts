@@ -11,6 +11,7 @@ import { assertNotStale } from '../../shared/lib/errors';
 import { HttpError } from '../../shared/lib/errors';
 import { withOptionalMongoSession } from '../../shared/lib/mongo-session';
 import { mergeNotes } from '../shared/merge-notes';
+import { updateSaleWithRetry } from '../sale/atomic-write';
 
 const normalizeClientDevicePayload = (
   payload: ClientDevicePayload,
@@ -137,7 +138,11 @@ const propagateDeviceChangesToRepairSales = async (
   const linkedSales = await Sale.find(salesQuery).lean();
 
   await Promise.all(
-    linkedSales.map(async (sale) => {
+    linkedSales.map(async (listedSale) => {
+      await updateSaleWithRetry({
+        saleId: String(listedSale._id),
+        snapshot: listedSale,
+        build: (sale) => {
       const snapshotName = sale.productSnapshot?.name ?? '';
       const snapshotSerial = sale.productSnapshot?.serialNumber ?? '';
       const nextSnapshotName =
@@ -169,13 +174,15 @@ const propagateDeviceChangesToRepairSales = async (
         };
       });
 
-      await Sale.findByIdAndUpdate(sale._id, {
+      return {
         productSnapshot: {
           article: sale.productSnapshot?.article ?? '',
           name: nextSnapshotName,
           serialNumber: nextSnapshotSerial,
         },
         lineItems: nextLineItems,
+      };
+        },
       });
     }),
   );
@@ -506,7 +513,12 @@ export const mergeClientDevices = async (
       },
     ).lean();
 
-    for (const sale of matchingSales) {
+    for (const listedSale of matchingSales) {
+      await updateSaleWithRetry({
+        saleId: String(listedSale._id),
+        snapshot: listedSale,
+        session: session ?? null,
+        build: (sale) => {
       const snapshotName = sale.productSnapshot?.name ?? '';
       const nextSnapshotName = matchesSnapshotDeviceName(
         snapshotName,
@@ -525,18 +537,16 @@ export const mergeClientDevices = async (
         };
       });
 
-      await Sale.findByIdAndUpdate(
-        sale._id,
-        {
+      return {
           productSnapshot: {
             article: sale.productSnapshot?.article ?? '',
             name: nextSnapshotName,
             serialNumber: sale.productSnapshot?.serialNumber ?? '',
           },
           lineItems: nextLineItems,
+        };
         },
-        { session: session ?? undefined },
-      );
+      });
     }
     const relinkedSalesCount = matchingSales.length;
 

@@ -5,6 +5,10 @@ import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import { createFinanceTransaction } from '../finance/service';
+import {
+  toAtomicSaleUpdate,
+  updateSaleAtomicallyWithRebase,
+} from './atomic-write';
 import { HttpError } from '../../shared/lib/errors';
 import {
   assertEmployeeCanTransactWithCashbox,
@@ -186,17 +190,17 @@ export const returnSaleLineItem = async (
       ...existingLineReturnEvents,
     ];
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      {
+      snapshot: sale,
+      update: toAtomicSaleUpdate(sale, {
         paidAmount: nextPaidAmount,
         lineItems: nextLineItems,
         paymentHistory: nextPaymentHistory,
         timeline: nextTimeline,
         returnEvents: nextReturnEvents,
-      },
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
+      }),
+    });
 
     if (!updatedSale) {
       throw new HttpError(404, 'Sale not found.');
@@ -384,17 +388,17 @@ export const returnSaleLineItemBySerials = async (
       ...existingLineReturnEvents,
     ];
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      {
+      snapshot: sale,
+      update: toAtomicSaleUpdate(sale, {
         paidAmount: nextPaidAmount,
         lineItems: nextLineItems,
         paymentHistory: nextPaymentHistory,
         timeline: nextTimeline,
         returnEvents: nextReturnEvents,
-      },
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
+      }),
+    });
 
     if (!updatedSale) {
       throw new HttpError(404, 'Sale not found.');
@@ -494,9 +498,10 @@ export const returnSaleLineItemToStock = async (
       ...existingStockReturnEvents,
     ];
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      {
+      snapshot: sale,
+      update: toAtomicSaleUpdate(sale, {
         lineItems: nextLineItems,
         returnEvents: nextStockReturnEvents,
         timeline: [
@@ -509,9 +514,8 @@ export const returnSaleLineItemToStock = async (
           },
           ...(sale.timeline ?? []),
         ],
-      },
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
+      }),
+    });
     if (!updatedSale) throw new HttpError(404, 'Sale not found.');
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
@@ -683,9 +687,10 @@ export const returnSale = async (
       ...(saleAnyForReturn.returnEvents ?? []),
     ];
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      {
+      snapshot: sale,
+      update: toAtomicSaleUpdate(sale, {
         status: 'returned',
         paidAmount: nextPaidAmount,
         lineItems: remainingLineItems,
@@ -693,9 +698,8 @@ export const returnSale = async (
         timeline: nextTimeline,
         statusTransitions: nextReturnTransitions,
         returnEvents: nextFullReturnEvents,
-      },
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
+      }),
+    });
 
     if (!updatedSale) {
       throw new HttpError(404, 'Sale not found.');

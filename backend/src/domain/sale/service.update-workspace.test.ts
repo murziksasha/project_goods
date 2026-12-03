@@ -9,7 +9,7 @@ import * as errors from '../../shared/lib/errors';
 import * as parsers from '../../shared/lib/parsers';
 import { Sale } from './model';
 import { updateSaleWorkspace } from './service';
-import { leanResult, leanSelectResult, withFormatSaleFields } from './test-helpers';
+import { leanResult, leanSelectResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 
 const saleId = '507f1f77bcf86cd799439012';
 
@@ -97,8 +97,9 @@ const installSpies = () => {
   vi.spyOn(Sale, 'findById').mockImplementation(
     () => leanResult(currentSale) as never,
   );
-  vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation(
-    (_id: unknown, update: any) => {
+  vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, currentSale);
       updateCalls.push(update);
       return leanResult(
         withFormatSaleFields({ ...currentSale, ...update }),
@@ -645,7 +646,9 @@ describe('updateSaleWorkspace line items', () => {
       lineItems: [serviceItem],
     });
 
-    expect(updateCalls[0].status).toBe('returned');
+    expect(updateCalls).toHaveLength(1);
+    // Status did not change, so it is not rewritten from the snapshot.
+    expect(updateCalls[0].status).toBeUndefined();
     expect(updateCalls[0].paidAmount).toBe(700);
   });
 
@@ -832,6 +835,8 @@ describe('updateSaleWorkspace without finance.view', () => {
 
   const expectStoredCostFieldsUnchanged = () => {
     expect(updateCalls).toHaveLength(1);
+    // Patches without lineItems must not rewrite them at all.
+    if (updateCalls[0].lineItems === undefined) return;
     const saved = updateCalls[0].lineItems[0];
     expect(saved.costSnapshot).toEqual(capturedCostSnapshot);
     expect(saved.auditedCost).toEqual(capturedAuditedCost);
@@ -897,8 +902,10 @@ describe('updateSaleWorkspace without finance.view', () => {
       masterWithoutFinance as never,
     );
 
+    expect(updateCalls).toHaveLength(1);
     expect(updateCalls[0].timeline).toEqual([chatEntry]);
-    expectStoredCostFieldsUnchanged();
+    // Comment-only patches append to the timeline and never rewrite lineItems.
+    expect(updateCalls[0].lineItems).toBeUndefined();
   });
 
   it('still forbids sending lineItems with a changed costSnapshot', async () => {

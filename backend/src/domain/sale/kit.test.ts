@@ -11,7 +11,7 @@ import { normalizeSalePayload } from '../../shared/lib/parsers';
 import { formatSale } from '../../shared/lib/formatters';
 import { Sale } from './model';
 import { updateSaleWorkspace } from './service';
-import { leanResult, leanSelectResult, withFormatSaleFields } from './test-helpers';
+import { leanResult, leanSelectResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 import { assertSaleKitPayload } from './validators';
 import {
   isAwayStatusWorkspacePatch,
@@ -149,10 +149,13 @@ describe('updateSaleWorkspace kit', () => {
     vi.spyOn(CatalogProduct, 'countDocuments').mockResolvedValue(0 as never);
     vi.spyOn(Sale, 'find').mockReturnValue(leanSelectResult([]) as never);
     vi.spyOn(Sale, 'findById').mockImplementation(() => leanResult(currentSale) as never);
-    vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation((_id: unknown, update: any) => {
+    vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, currentSale);
       updateCalls.push(update);
       return leanResult(withFormatSaleFields({ ...currentSale, ...update })) as never;
-    });
+    },
+  );
     vi.spyOn(Product, 'findById').mockReturnValue(leanResult(null) as never);
     vi.spyOn(Employee, 'findById').mockReturnValue(leanResult(null) as never);
   });
@@ -181,7 +184,7 @@ describe('updateSaleWorkspace kit', () => {
 
   it('keeps the stored kit when the patch does not mention it', async () => {
     await updateSaleWorkspace(saleId, { kind: 'repair', status: 'new' });
-    expect(updateCalls[0].kit).toEqual(['ЗП']);
+    expect(updateCalls[0]).not.toHaveProperty('kit');
   });
 
   it('allows clearing the kit', async () => {

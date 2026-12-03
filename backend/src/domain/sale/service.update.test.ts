@@ -8,7 +8,7 @@ import { Employee } from '../employee/model';
 import { Product } from '../product/model';
 import { Sale } from './model';
 import { updateSale } from './service';
-import { leanResult, leanSelectResult, withFormatSaleFields } from './test-helpers';
+import { leanResult, leanSelectResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 
 const saleId = '507f1f77bcf86cd799439012';
 const clientId = '507f1f77bcf86cd799439011';
@@ -123,8 +123,9 @@ const installSpies = () => {
   vi.spyOn(Sale, 'findById').mockImplementation(
     () => leanResult(currentSale) as never,
   );
-  vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation(
-    (_id: unknown, update: any) => {
+  vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, currentSale);
       updateCalls.push(update);
       return leanResult(
         withFormatSaleFields({ ...currentSale, ...update }),
