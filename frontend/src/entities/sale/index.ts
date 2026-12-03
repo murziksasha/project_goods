@@ -8,6 +8,7 @@ export * from './lib/sale-kit';
 export * from './lib/sale-list-items';
 export * from './lib/patch-sale-client';
 export * from './lib/sale-product';
+export * from './lib/sale-version';
 export * from './model/forms';
 export * from './model/types';
 export * from './ui/SalesList';

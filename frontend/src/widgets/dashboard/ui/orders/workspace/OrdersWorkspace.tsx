@@ -20,6 +20,7 @@ import {
   areSaleKitsEqual,
   getSaleKit,
   isRepairOrder,
+  isSaleConflictError,
   normalizeSaleKit,
 } from '../../../../../entities/sale';
 import {
@@ -46,6 +47,7 @@ import { findFirstMatchedAdditionalPhone } from '../../../../../shared/lib/phone
 import { getCashboxes } from '../../../../../entities/finance';
 import {
   acceptSalePayment as acceptSalePaymentRequest,
+  getSaleById,
   refundSalePayment as refundSalePaymentRequest,
   returnSale as returnSaleRequest,
   returnSaleLineItemToStock,
@@ -1530,6 +1532,9 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
   const hasAttachedProducts = (sale: Sale) =>
     getLineItems(sale).some((item) => item.kind === 'product');
 
+  // Timeline / live feed is append-only on the server: workspace payloads carry
+  // only the NEW entries (`timeline: [entry]`), never `[entry, ...sale.timeline]`
+  // rebuilt from a possibly stale or compact copy.
   const appendTimelineEntry = (
     message: string,
     author: string = currentEmployeeName,
@@ -1544,23 +1549,37 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
 
   const persistSaleWorkspaceRaw = useCallback(
     async (sale: Sale, payload: SaleWorkspaceQueuePayload) => {
-      const updatedSale = await updateSaleWorkspace(sale.id, {
-        kind: sale.kind,
-        status: payload.status ?? normalizeOrderStatus(sale.status),
-        paidAmount: payload.paidAmount,
-        masterId: payload.masterId,
-        issuedById: payload.issuedById,
-        deviceName: payload.deviceName,
-        serialNumber: payload.serialNumber,
-        discount: payload.discount,
-        timeline: payload.timeline,
-        paymentHistory: payload.paymentHistory,
-        lineItems: payload.lineItems,
-        userNote: payload.userNote,
-        kit: payload.kit,
-        expectedUpdatedAt: sale.updatedAt,
-        kanbanRank: payload.kanbanRank,
-      });
+      // Live feed comment: send only the new entry. The server appends it
+      // atomically without a version check, so a card that is a bit stale
+      // (another window just saved) does not lose the comment or revert
+      // status/kind from its old copy.
+      const isTimelineOnly =
+        (payload.timeline?.length ?? 0) > 0 &&
+        Object.entries(payload).every(
+          ([key, value]) => key === 'timeline' || value === undefined,
+        );
+      const updatedSale = isTimelineOnly
+        ? await updateSaleWorkspace(sale.id, {
+            timeline: payload.timeline,
+            expectedUpdatedAt: sale.updatedAt,
+          })
+        : await updateSaleWorkspace(sale.id, {
+            kind: sale.kind,
+            status: payload.status ?? normalizeOrderStatus(sale.status),
+            paidAmount: payload.paidAmount,
+            masterId: payload.masterId,
+            issuedById: payload.issuedById,
+            deviceName: payload.deviceName,
+            serialNumber: payload.serialNumber,
+            discount: payload.discount,
+            timeline: payload.timeline,
+            paymentHistory: payload.paymentHistory,
+            lineItems: payload.lineItems,
+            userNote: payload.userNote,
+            kit: payload.kit,
+            expectedUpdatedAt: sale.updatedAt,
+            kanbanRank: payload.kanbanRank,
+          });
       if (!isSaleResponse(updatedSale)) {
         throw new Error(
           'Unexpected sale workspace update response from API.',
@@ -1575,18 +1594,48 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
 
   const persistSaleWorkspaceRawRef = useRef(persistSaleWorkspaceRaw);
 
+  // 409: another window/user changed the order. Load the latest version into
+  // the card (and the queue's latest snapshot) and ask the user to retry.
+  const getSaleConflictMessage = useCallback(
+    () =>
+      t('dashboard.actions.errors.optimisticConflict', {
+        entity: t('dashboard.actions.entities.sale'),
+      }),
+    [t],
+  );
+  const reloadSaleAfterConflict = useCallback(
+    async (saleId: string) => {
+      try {
+        const freshSale = await getSaleById(saleId);
+        if (isSaleResponse(freshSale)) {
+          rememberPersistedSale(freshSale);
+          onSaleUpdate(freshSale);
+        }
+      } catch {
+        // Keep the conflict message; the next SSE refresh reloads the card.
+      }
+    },
+    [onSaleUpdate],
+  );
+
   const handleWorkspaceUpdateError = useCallback(
     (
       error: unknown,
       fallback = t('orders.messages.errors.failedUpdateStatus'),
+      saleId?: string,
     ) => {
+      if (isSaleConflictError(error)) {
+        if (saleId) void reloadSaleAfterConflict(saleId);
+        onError(getSaleConflictMessage());
+        return;
+      }
       onError(
         error instanceof Error && error.message
           ? error.message
           : fallback,
       );
     },
-    [onError, t],
+    [getSaleConflictMessage, onError, reloadSaleAfterConflict, t],
   );
 
   const handleWorkspaceUpdateErrorRef = useRef(
@@ -1607,8 +1656,8 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         persist: (sale, payload) =>
           persistSaleWorkspaceRawRef.current(sale, payload),
         getLatestSale: (saleId) => latestSalesRef.current.get(saleId),
-        onError: (error, fallback) =>
-          handleWorkspaceUpdateErrorRef.current(error, fallback),
+        onError: (error, fallback, saleId) =>
+          handleWorkspaceUpdateErrorRef.current(error, fallback, saleId),
       }),
     [],
   );
@@ -1619,9 +1668,18 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     payload: SaleWorkspaceQueuePayload,
   ) => {
     rememberObservedSale(sale);
-    return workspaceQueue.runExclusive(sale.id, (latest) =>
-      persistSaleWorkspaceRawRef.current(latest, payload),
-    );
+    try {
+      return await workspaceQueue.runExclusive(sale.id, (latest) =>
+        persistSaleWorkspaceRawRef.current(latest, payload),
+      );
+    } catch (error) {
+      if (isSaleConflictError(error)) {
+        // Load the latest version into the card; callers show the message.
+        void reloadSaleAfterConflict(sale.id);
+        throw new Error(getSaleConflictMessage());
+      }
+      throw error;
+    }
   };
 
   const queueSaleWorkspaceUpdate = (
@@ -1695,7 +1753,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
                 status,
               ),
             ),
-            ...sale.timeline,
           ],
         });
         return;
@@ -1729,7 +1786,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
                 status,
               ),
             ),
-            ...sale.timeline,
           ],
         });
         return;
@@ -1758,7 +1814,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
               status,
             ),
           ),
-          ...sale.timeline,
         ],
       });
       setOpenStatusSaleId(null);
@@ -2194,14 +2249,13 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
   const addComment = (sale: Sale, comment: string) => {
     const normalizedComment = comment.trim();
     if (!normalizedComment) return;
-    queueSaleWorkspaceUpdate(sale, (latest) => ({
+    queueSaleWorkspaceUpdate(sale, () => ({
       timeline: [
         appendTimelineEntry(
           normalizedComment,
           currentEmployeeName,
           'manual',
         ),
-        ...latest.timeline,
       ],
     }));
   };
@@ -2562,12 +2616,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
   const addLineItem = (
     sale: Sale,
     item: Omit<OrderLineItem, 'id'>,
-  ) => {
+  ): Promise<boolean> => {
     if (
       !isOrderEditableStatus(sale, normalizeOrderStatus(sale.status))
     ) {
       onError(t('orders.messages.errors.statusBlocksEdit'));
-      return;
+      return Promise.resolve(false);
     }
     const nextItem = {
       ...item,
@@ -2578,7 +2632,9 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
           : item.quantity,
       id: createRuntimeId(),
     };
-    queueSaleWorkspaceUpdate(sale, (latest) => {
+    // Resolves false when the save failed (e.g. 409) so the add-row keeps
+    // the typed values instead of silently dropping them.
+    return queueSaleWorkspaceUpdate(sale, (latest) => {
       const nextLineItems = [...getLineItems(latest), nextItem];
       const reopenedStatus = getReopenedSaleStatusForLineItems(
         latest,
@@ -2595,7 +2651,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
               item.name,
             ),
           ),
-          ...latest.timeline,
         ],
       };
     });
@@ -2665,7 +2720,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
                   latestRemovedItem.name,
                 ),
           ),
-          ...latest.timeline,
         ],
       };
     });
@@ -2735,7 +2789,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
               latestReplacedItem.name,
             ),
           ),
-          ...latest.timeline,
         ],
       };
     });
@@ -2924,6 +2977,7 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
           action,
           targetStatus,
           author: currentEmployeeName,
+          expectedUpdatedAt: paymentSale.updatedAt,
           issuedById: shouldCaptureReceivedBy(
             paymentSale,
             targetStatus,
@@ -2957,6 +3011,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         closeSelectedSaleCard();
       }
     } catch (error) {
+      if (isSaleConflictError(error)) {
+        // Order changed in another window: no money was booked; reload it.
+        await reloadSaleAfterConflict(paymentSale.id);
+        onError(getSaleConflictMessage());
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message
@@ -3000,6 +3060,7 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
           cashboxId: selectedRefundCashboxId,
           amount: String(normalizedAmount),
           author: currentEmployeeName,
+          expectedUpdatedAt: refundSale.updatedAt,
           issuedById: shouldCaptureReceivedBy(
             refundSale,
             currentStatus,
@@ -3016,6 +3077,11 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       onSuccess(t('orders.messages.success.refundCompleted'));
       setRefundSale(null);
     } catch (error) {
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(refundSale.id);
+        onError(getSaleConflictMessage());
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message
@@ -3068,7 +3134,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
                 'returned',
               ),
             ),
-            ...(updatedSale.timeline ?? []),
           ],
         });
       }
@@ -3207,7 +3272,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
                   currentEmployeeName,
                 ),
               ),
-              ...sale.timeline,
             ],
           });
           onSuccess(t('orders.messages.success.mainInfoUpdated'));
@@ -3239,7 +3303,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         appendTimelineEntry(
           buildUpdatedMainInfoTimelineMessage(currentEmployeeName),
         ),
-        ...sale.timeline,
       ];
       const shouldAssignIssuedBy = shouldCaptureReceivedBy(
         sale,
@@ -3279,7 +3342,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         appendTimelineEntry(
           buildKitChangeTimelineMessage(currentEmployeeName, change),
         ),
-        ...sale.timeline,
       ];
       await persistSaleWorkspace(sale, { kit: nextKit, timeline });
       onSuccess(t('orders.messages.success.kitUpdated'));
@@ -3305,7 +3367,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         appendTimelineEntry(
           buildUpdatedUserNoteTimelineMessage(currentEmployeeName),
         ),
-        ...sale.timeline,
       ];
       await persistSaleWorkspace(sale, {
         userNote: normalizedUserNote,
@@ -3557,7 +3618,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
                       currentEmployeeName,
                     ),
                   ),
-                  ...sale.timeline,
                 ],
               });
             } catch (error) {

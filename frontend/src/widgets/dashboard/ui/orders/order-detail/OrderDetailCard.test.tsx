@@ -414,7 +414,9 @@ const buildCardElement = ({
   products?: Product[];
   catalogProducts?: CatalogProduct[];
   clientDevices?: ClientDevice[];
-  onAddLineItem?: (item: Omit<OrderLineItem, 'id'>) => void;
+  onAddLineItem?: (
+    item: Omit<OrderLineItem, 'id'>,
+  ) => Promise<boolean> | void;
   onReplaceLineItem?: (
     itemId: string,
     itemIndex: number | undefined,
@@ -4871,5 +4873,64 @@ describe('OrderDetailCard stock label print forms', () => {
     );
     expect(receiptModals.length).toBeGreaterThan(0);
     expect(receiptModals.every((entry) => entry.printForms === null)).toBe(true);
+  });
+});
+
+describe('add service row and failed saves (multi-window)', () => {
+  const diag: OrderLineItem = {
+    id: 'line-diag',
+    kind: 'service',
+    serviceId: 'svc-diag',
+    name: 'Діагностика',
+    price: 250,
+    quantity: 1,
+    warrantyPeriod: 1,
+  };
+  const repairCatalog = {
+    id: 'svc-repair',
+    name: 'Ремонт',
+    price: 1000,
+    salePriceOptions: [900, 750],
+    note: '',
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const addRepairService = async (
+    onAddLineItem: (item: Omit<OrderLineItem, 'id'>) => Promise<boolean>,
+  ) => {
+    getServiceCatalogItemsMock.mockResolvedValue([repairCatalog] as never);
+    renderCard({
+      saleOverride: { kind: 'repair', status: 'new', lineItems: [diag] },
+      lineItems: [diag],
+      onAddLineItem,
+    });
+    const nameInput = screen.getByPlaceholderText('Add service');
+    fireEvent.change(nameInput, { target: { value: 'Ремонт' } });
+    const priceInputs = screen.getAllByLabelText('Price');
+    const entryPrice = priceInputs[priceInputs.length - 1];
+    fireEvent.change(entryPrice, { target: { value: '750' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add service' })[0]);
+    await waitFor(() => expect(onAddLineItem).toHaveBeenCalledTimes(1));
+    return { nameInput, entryPrice };
+  };
+
+  it('keeps the typed service and price when the save fails (e.g. 409)', async () => {
+    const onAddLineItem = vi.fn(async () => false);
+    const { nameInput, entryPrice } = await addRepairService(onAddLineItem);
+
+    expect(onAddLineItem).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'service', name: 'Ремонт', price: 750 }),
+    );
+    await waitFor(() => expect(nameInput).toHaveValue('Ремонт'));
+    expect(entryPrice).toHaveValue('750');
+  });
+
+  it('clears the add row after a successful save', async () => {
+    const onAddLineItem = vi.fn(async () => true);
+    const { nameInput } = await addRepairService(onAddLineItem);
+
+    await waitFor(() => expect(nameInput).toHaveValue(''));
   });
 });

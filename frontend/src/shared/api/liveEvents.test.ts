@@ -56,6 +56,13 @@ describe('invalidateQueriesForLivePath', () => {
     spy.mockRestore();
   });
 
+  it('refreshes open order cards (sale detail) on sale mutations from other windows', () => {
+    const spy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
+    invalidateQueriesForLivePath('/api/sales/abc/workspace');
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['saleDetail'] });
+    spy.mockRestore();
+  });
+
   it('invalidates category, transaction, and profit queries for category mutations', () => {
     const spy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
     invalidateQueriesForLivePath('/api/finance/categories/rent');

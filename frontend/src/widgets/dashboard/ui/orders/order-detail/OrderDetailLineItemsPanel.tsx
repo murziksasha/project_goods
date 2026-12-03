@@ -145,7 +145,11 @@ export interface OrderDetailLineItemsPanelProps {
     supplierOrderId: string,
     itemIndex: number,
   ) => void;
-  onAddItem: (item: Omit<OrderLineItem, 'id'>) => void;
+  /**
+   * Resolves `false` when the item was not saved (e.g. 409 conflict); the
+   * add-row then keeps the typed values.
+   */
+  onAddItem: (item: Omit<OrderLineItem, 'id'>) => Promise<boolean> | void;
   onReplaceItem: (
     itemId: string,
     itemIndex: number | undefined,
@@ -337,6 +341,8 @@ export const OrderDetailLineItemsPanel: React.FC<
   const [productLookupWarehouses, setProductLookupWarehouses] =
     useState<WarehouseItem[]>([]);
   const nameRef = useRef(name);
+  // Blocks a second Enter/click while the add is still being saved.
+  const isSubmittingItemRef = useRef(false);
   const productsRef = useRef(products);
   const catalogProductsRef = useRef(catalogProducts);
   const salesRef = useRef(sales);
@@ -1638,7 +1644,7 @@ export const OrderDetailLineItemsPanel: React.FC<
   };
 
   const submitItem = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || isSubmittingItemRef.current) return;
     const normalizedName = name.trim();
     const normalizedPrice = parseDecimal(price);
     const normalizedQuantity = Number(quantity);
@@ -1755,25 +1761,32 @@ export const OrderDetailLineItemsPanel: React.FC<
           null)
         : null;
 
-    onAddItem({
-      kind,
-      productId: resolvedProductId,
-      catalogProductId:
-        kind === 'product' ? selectedCatalogProduct?.id : undefined,
-      serviceId: kind === 'service' ? nextServiceId : undefined,
-      name: normalizedName,
-      price: normalizedPrice,
-      quantity: normalizedQuantity,
-      warrantyPeriod: Number(warrantyPeriod),
-      serialNumbers: undefined,
-      ...(matchedCatalogService
-        ? {
-            costMethod: matchedCatalogService.costMethod ?? 'fixed',
-            recordedMinutes:
-              matchedCatalogService.defaultDurationMinutes ?? null,
-          }
-        : {}),
-    });
+    isSubmittingItemRef.current = true;
+    let added: boolean | void;
+    try {
+      added = await onAddItem({
+        kind,
+        productId: resolvedProductId,
+        catalogProductId:
+          kind === 'product' ? selectedCatalogProduct?.id : undefined,
+        serviceId: kind === 'service' ? nextServiceId : undefined,
+        name: normalizedName,
+        price: normalizedPrice,
+        quantity: normalizedQuantity,
+        warrantyPeriod: Number(warrantyPeriod),
+        serialNumbers: undefined,
+        ...(matchedCatalogService
+          ? {
+              costMethod: matchedCatalogService.costMethod ?? 'fixed',
+              recordedMinutes:
+                matchedCatalogService.defaultDurationMinutes ?? null,
+            }
+          : {}),
+      });
+    } finally {
+      isSubmittingItemRef.current = false;
+    }
+    if (added === false) return;
     setName('');
     setPrice('');
     setPriceTier(null);
