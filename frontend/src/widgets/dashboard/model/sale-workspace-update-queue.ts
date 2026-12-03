@@ -59,15 +59,16 @@ export const createSaleWorkspaceUpdateQueue = ({
     saleId: string,
     updater: SaleWorkspaceUpdater,
     fallback?: string,
-  ) => {
-    void runExclusive(saleId, async (latest) => {
+  ): Promise<boolean> =>
+    runExclusive(saleId, async (latest) => {
       const payload = updater(latest);
-      if (!payload) return latest;
-      return persist(latest, payload);
+      if (!payload) return false;
+      await persist(latest, payload);
+      return true;
     }).catch((error: unknown) => {
       onError(error, fallback);
+      return false;
     });
-  };
 
   return { enqueue, runExclusive };
 };

@@ -125,7 +125,7 @@ Updated 2026-11-18 (chips UX; the earlier pencil / Cancel / Save editor is remov
 - Accepted repair device is not a product line item.
 - Clearing a product row `Price` input while editing must not remove the product line item; explicit `Remove` remains the only row-removal action.
 - Serialized warehouse products attached to an order follow the same atomic row rule as sales: one bound stock serial is stored as one product line item with `quantity = 1`, one `serialNumbers[]` value, and matching `productId`.
-- If multiple serials are bound to a legacy multi-quantity product line, the card must split it into one product row per serial before saving.
+- If `k` serials (`0 < k <= quantity`) are bound to a multi-quantity product line, the card splits them into `k` atomic product rows (one per serial, preserving `catalogProductId`, price, and warranty) and keeps any unbound remainder (`quantity - k > 0`) as an unbound product row without `productId` or `serialNumbers`. Clearing all serials (`k = 0`) keeps the row unbound with its original `quantity` intact.
 - **Identical product grouping (repair and sale cards):**
   - Persistence stays atomic: 2+ of the same product remain separate `lineItems[]` rows (especially one serial per row).
   - UI groups rows that share `catalogProductId`, or the same normalized name when catalog id is missing (`groupProductLineItems`).
