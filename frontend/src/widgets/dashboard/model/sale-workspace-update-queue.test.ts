@@ -138,6 +138,8 @@ describe('createSaleWorkspaceUpdateQueue', () => {
     expect(await secondResult).toBe(true);
     expect(await skippedResult).toBe(false);
     expect(onError).toHaveBeenCalledTimes(1);
+    // The sale id lets the workspace reload the card after a 409.
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), undefined, 'sale-1');
     expect(persist.mock.calls[1]?.[1].lineItems?.[0]?.price).toBe(250);
   });
 });

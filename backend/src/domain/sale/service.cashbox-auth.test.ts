@@ -10,7 +10,7 @@ import {
   returnSaleLineItem,
   returnSale,
 } from './service';
-import { leanResult, withFormatSaleFields } from './test-helpers';
+import { leanResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 
 const saleId = '507f1f77bcf86cd799439012';
 const productId = '507f1f77bcf86cd799439013';
@@ -69,9 +69,11 @@ const installSpies = () => {
   vi.spyOn(Sale, 'findById').mockImplementation(
     () => leanResult(currentSale) as never,
   );
-  vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation(
-    (_id: unknown, update: any) =>
-      leanResult(withFormatSaleFields({ ...currentSale, ...update })) as never,
+  vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, currentSale);
+      return leanResult(withFormatSaleFields({ ...currentSale, ...update })) as never;
+    },
   );
   vi.spyOn(Employee, 'findById').mockReturnValue(leanResult(null) as never);
   vi.spyOn(Product, 'findById').mockReturnValue(leanResult(stockProduct) as never);

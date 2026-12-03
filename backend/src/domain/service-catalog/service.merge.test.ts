@@ -108,8 +108,8 @@ describe('mergeServices', () => {
     } as never);
 
     const saleFindByIdAndUpdate = vi
-      .spyOn(Sale, 'findByIdAndUpdate')
-      .mockResolvedValue({} as never);
+      .spyOn(Sale, 'findOneAndUpdate')
+      .mockReturnValue(leanResult({}) as never);
     const serviceFindByIdAndDelete = vi
       .spyOn(ServiceCatalog, 'findByIdAndDelete')
       .mockReturnValue(leanResult(source) as never);
@@ -121,8 +121,8 @@ describe('mergeServices', () => {
     );
 
     expect(saleFindByIdAndUpdate).toHaveBeenCalledWith(
-      'sale-1',
-      {
+      { _id: 'sale-1' },
+      { $set: {
         lineItems: [
           {
             id: 'line-1',
@@ -133,7 +133,7 @@ describe('mergeServices', () => {
             quantity: 2,
           },
         ],
-      },
+      } },
       expect.anything(),
     );
 

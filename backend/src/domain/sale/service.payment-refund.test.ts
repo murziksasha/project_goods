@@ -5,7 +5,7 @@ import { Product } from '../product/model';
 import * as financeService from '../finance/service';
 import { Sale } from './model';
 import { acceptSalePayment, refundSalePayment } from './service';
-import { leanResult, withFormatSaleFields } from './test-helpers';
+import { leanResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 
 const stockProduct = {
   _id: '507f1f77bcf86cd799439012',
@@ -65,9 +65,11 @@ const installSpies = () => {
   vi.spyOn(Sale, 'findById').mockImplementation(
     () => leanResult(currentSale) as never,
   );
-  vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation(
-    (_id: unknown, update: any) =>
-      leanResult(withFormatSaleFields({ ...currentSale, ...update })) as never,
+  vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, currentSale);
+      return leanResult(withFormatSaleFields({ ...currentSale, ...update })) as never;
+    },
   );
   vi.spyOn(Employee, 'findById').mockReturnValue(leanResult(null) as never);
   vi.spyOn(Product, 'findById').mockReturnValue(leanResult(stockProduct) as never);
@@ -138,7 +140,7 @@ describe('sale payment/refund finance coupling', () => {
     ).rejects.toThrow('Product shipped but payment has not been received.');
 
     expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
-    expect(Sale.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('creates a withdraw and updates sale refund state together', async () => {
@@ -191,7 +193,7 @@ describe('sale payment/refund finance coupling', () => {
     ).rejects.toThrow('Refund amount cannot exceed the paid amount.');
 
     expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
-    expect(Sale.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('partial deposit creates finance transaction and does not change status', async () => {

@@ -25,6 +25,7 @@ import { SupplierOrder } from '../supplier-order/model';
 import { HttpError } from '../../shared/lib/errors';
 import { withOptionalMongoSession } from '../../shared/lib/mongo-session';
 import { mergeNotes } from '../shared/merge-notes';
+import { updateSaleWithRetry } from '../sale/atomic-write';
 
 export type CatalogProductPayload = {
   name?: unknown;
@@ -159,7 +160,11 @@ export const propagateCatalogProductNameChange = async ({
   }).lean();
 
   await Promise.all(
-    linkedSales.map(async (sale) => {
+    linkedSales.map(async (listedSale) => {
+      await updateSaleWithRetry({
+        saleId: String(listedSale._id),
+        snapshot: listedSale,
+        build: (sale) => {
       const {
         snapshotChanged,
         lineItemsChanged,
@@ -173,10 +178,10 @@ export const propagateCatalogProductNameChange = async ({
       );
 
       if (!snapshotChanged && !lineItemsChanged) {
-        return;
+        return null;
       }
 
-      await Sale.findByIdAndUpdate(sale._id, {
+      return {
         ...(snapshotChanged
           ? {
               productSnapshot: {
@@ -188,6 +193,8 @@ export const propagateCatalogProductNameChange = async ({
             }
           : {}),
         ...(lineItemsChanged ? { lineItems: nextLineItems } : {}),
+      };
+        },
       });
     }),
   );
@@ -593,7 +600,12 @@ export const mergeCatalogProducts = async (
       { session: session ?? undefined },
     ).lean();
 
-    for (const sale of linkedSales) {
+    for (const listedSale of linkedSales) {
+      await updateSaleWithRetry({
+        saleId: String(listedSale._id),
+        snapshot: listedSale,
+        session: session ?? null,
+        build: (sale) => {
       const snapshotName = sale.productSnapshot?.name ?? '';
       const nextSnapshotName = matchesCatalogSnapshotProductName(
         snapshotName,
@@ -623,9 +635,7 @@ export const mergeCatalogProducts = async (
         };
       });
 
-      await Sale.findByIdAndUpdate(
-        sale._id,
-        {
+      return {
           ...(nextSnapshotName !== snapshotName
             ? {
                 productSnapshot: {
@@ -637,9 +647,9 @@ export const mergeCatalogProducts = async (
               }
             : {}),
           lineItems: nextLineItems,
+        };
         },
-        { session: session ?? undefined },
-      );
+      });
     }
 
     // 4. Update target catalog product

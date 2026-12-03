@@ -145,7 +145,11 @@ export interface OrderDetailLineItemsPanelProps {
     supplierOrderId: string,
     itemIndex: number,
   ) => void;
-  onAddItem: (item: Omit<OrderLineItem, 'id'>) => void;
+  /**
+   * Resolves `false` when the item was not saved (e.g. 409 conflict); the
+   * add-row then keeps the typed values.
+   */
+  onAddItem: (item: Omit<OrderLineItem, 'id'>) => Promise<boolean> | void;
   onReplaceItem: (
     itemId: string,
     itemIndex: number | undefined,
@@ -337,6 +341,8 @@ export const OrderDetailLineItemsPanel: React.FC<
   const [productLookupWarehouses, setProductLookupWarehouses] =
     useState<WarehouseItem[]>([]);
   const nameRef = useRef(name);
+  // Blocks a second Enter/click while the add is still being saved.
+  const isSubmittingItemRef = useRef(false);
   const productsRef = useRef(products);
   const catalogProductsRef = useRef(catalogProducts);
   const salesRef = useRef(sales);
@@ -1342,10 +1348,10 @@ export const OrderDetailLineItemsPanel: React.FC<
     };
   }, [kind, items]);
 
-  const applyProductSuggestion = (
+  const applyProductSuggestion = async (
     suggestion: ProductEntrySuggestion,
   ) => {
-    if (isReadOnly) return;
+    if (isReadOnly || isSubmittingItemRef.current) return;
     if (suggestion.type === 'catalog') {
       const matchingStock = findSelectableStockProductByName({
         products,
@@ -1394,13 +1400,22 @@ export const OrderDetailLineItemsPanel: React.FC<
     const serial = normalizeSerialNumber(product.serialNumber);
 
     if (serial) {
-      onAddItem({
-        ...buildSerializedProductLineItem({
-          product,
-          price: suggestedPrice,
-          warrantyPeriod: 0,
-        }),
-      });
+      // Quick add of a serialized unit: same rule as submitItem — clear the
+      // row only after the save succeeded; keep it on failure (e.g. 409).
+      isSubmittingItemRef.current = true;
+      let added: boolean | void;
+      try {
+        added = await onAddItem({
+          ...buildSerializedProductLineItem({
+            product,
+            price: suggestedPrice,
+            warrantyPeriod: 0,
+          }),
+        });
+      } finally {
+        isSubmittingItemRef.current = false;
+      }
+      if (added === false) return;
       setName('');
       setPrice('');
       setQuantity('1');
@@ -1638,7 +1653,7 @@ export const OrderDetailLineItemsPanel: React.FC<
   };
 
   const submitItem = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || isSubmittingItemRef.current) return;
     const normalizedName = name.trim();
     const normalizedPrice = parseDecimal(price);
     const normalizedQuantity = Number(quantity);
@@ -1755,25 +1770,32 @@ export const OrderDetailLineItemsPanel: React.FC<
           null)
         : null;
 
-    onAddItem({
-      kind,
-      productId: resolvedProductId,
-      catalogProductId:
-        kind === 'product' ? selectedCatalogProduct?.id : undefined,
-      serviceId: kind === 'service' ? nextServiceId : undefined,
-      name: normalizedName,
-      price: normalizedPrice,
-      quantity: normalizedQuantity,
-      warrantyPeriod: Number(warrantyPeriod),
-      serialNumbers: undefined,
-      ...(matchedCatalogService
-        ? {
-            costMethod: matchedCatalogService.costMethod ?? 'fixed',
-            recordedMinutes:
-              matchedCatalogService.defaultDurationMinutes ?? null,
-          }
-        : {}),
-    });
+    isSubmittingItemRef.current = true;
+    let added: boolean | void;
+    try {
+      added = await onAddItem({
+        kind,
+        productId: resolvedProductId,
+        catalogProductId:
+          kind === 'product' ? selectedCatalogProduct?.id : undefined,
+        serviceId: kind === 'service' ? nextServiceId : undefined,
+        name: normalizedName,
+        price: normalizedPrice,
+        quantity: normalizedQuantity,
+        warrantyPeriod: Number(warrantyPeriod),
+        serialNumbers: undefined,
+        ...(matchedCatalogService
+          ? {
+              costMethod: matchedCatalogService.costMethod ?? 'fixed',
+              recordedMinutes:
+                matchedCatalogService.defaultDurationMinutes ?? null,
+            }
+          : {}),
+      });
+    } finally {
+      isSubmittingItemRef.current = false;
+    }
+    if (added === false) return;
     setName('');
     setPrice('');
     setPriceTier(null);
@@ -2676,7 +2698,7 @@ export const OrderDetailLineItemsPanel: React.FC<
                   canReorder={canManageOrders && !isReadOnly}
                   isFirst={index === 0}
                   isLast={index === productSuggestions.length - 1}
-                  onSelect={() => applyProductSuggestion(suggestion)}
+                  onSelect={() => void applyProductSuggestion(suggestion)}
                   onMoveUp={() =>
                     productReorder.moveItem(index, 'up')
                   }

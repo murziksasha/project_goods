@@ -845,6 +845,75 @@ describe('OrdersWorkspace', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('reloads the order and shows the conflict message on 409 from another window', async () => {
+    const onError = vi.fn();
+    const onSaleUpdate = vi.fn();
+    updateSaleWorkspaceMock.mockRejectedValueOnce(
+      new Error('Sale was modified by another user. Reload and try again.'),
+    );
+
+    renderWorkspace({
+      sales: [sale],
+      onError,
+      onSaleUpdate,
+    });
+    const freshSale: Sale = {
+      ...sale,
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    getSaleByIdMock.mockResolvedValue(freshSale);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'New repair' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Diagnostics' }),
+    );
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+      );
+    });
+    expect(getSaleByIdMock).toHaveBeenCalledWith('sale-1');
+    expect(onSaleUpdate).toHaveBeenCalledWith(freshSale);
+  });
+
+  it('sends only the new live feed comment so history is appended, not overwritten', async () => {
+    updateSaleWorkspaceMock.mockImplementation(
+      async (_saleId: string, payload: { timeline?: Sale['timeline'] }) => ({
+        ...sale,
+        timeline: [...(payload.timeline ?? []), ...sale.timeline],
+        updatedAt: '2026-01-01T00:01:00.000Z',
+      }),
+    );
+    renderWorkspace({ sales: [sale] });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    const commentInput = await screen.findByPlaceholderText('Comment');
+    fireEvent.change(commentInput, {
+      target: { value: 'Ready for diagnostics' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => {
+      expect(updateSaleWorkspaceMock).toHaveBeenCalledTimes(1);
+    });
+    const [, payload] = updateSaleWorkspaceMock.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(payload).toEqual({
+      timeline: [
+        expect.objectContaining({
+          kind: 'manual',
+          message: 'Ready for diagnostics',
+        }),
+      ],
+      expectedUpdatedAt: sale.updatedAt,
+    });
+  });
+
   it('shows an error when order status update fails', async () => {
     const onError = vi.fn();
     const onSaleUpdate = vi.fn();
@@ -1214,6 +1283,7 @@ describe('OrdersWorkspace', () => {
         action: 'deposit',
         targetStatus: 'issued',
         author: 'Manager',
+        expectedUpdatedAt: '2026-01-01T00:00:00.000Z',
         issuedById: '',
       });
     });
@@ -1302,6 +1372,7 @@ describe('OrdersWorkspace', () => {
         action: 'depositAndIssue',
         targetStatus: 'issued',
         author: 'Manager',
+        expectedUpdatedAt: '2026-01-01T00:00:00.000Z',
         issuedById: 'manager-1',
       });
     });
@@ -1466,6 +1537,7 @@ describe('OrdersWorkspace', () => {
         action: 'issueWithoutPayment',
         targetStatus: 'issued',
         author: 'Manager',
+        expectedUpdatedAt: '2026-01-01T00:00:00.000Z',
         issuedById: 'manager-1',
       });
     });

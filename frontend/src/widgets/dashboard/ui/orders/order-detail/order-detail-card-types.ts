@@ -49,7 +49,9 @@ export type OrderDetailCardProps = {
   createOrderHref: string;
   onClose: () => void;
   onAddComment: (comment: string) => void;
-  onAddLineItem: (item: Omit<OrderLineItem, 'id'>) => void;
+  onAddLineItem: (
+    item: Omit<OrderLineItem, 'id'>,
+  ) => Promise<boolean> | void;
   onReplaceLineItem: (
     itemId: string,
     itemIndex: number | undefined,

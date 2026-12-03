@@ -23,7 +23,7 @@ export type SaleWorkspaceUpdater = (
 type SaleWorkspaceUpdateQueueOptions = {
   persist: (sale: Sale, payload: SaleWorkspaceQueuePayload) => Promise<Sale>;
   getLatestSale: (saleId: string) => Sale | undefined;
-  onError: (error: unknown, fallback?: string) => void;
+  onError: (error: unknown, fallback?: string, saleId?: string) => void;
 };
 
 export const createSaleWorkspaceUpdateQueue = ({
@@ -66,7 +66,7 @@ export const createSaleWorkspaceUpdateQueue = ({
       await persist(latest, payload);
       return true;
     }).catch((error: unknown) => {
-      onError(error, fallback);
+      onError(error, fallback, saleId);
       return false;
     });
 

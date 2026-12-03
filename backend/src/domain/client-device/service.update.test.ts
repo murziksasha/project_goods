@@ -75,7 +75,7 @@ const installSpies = () => {
   vi.spyOn(Sale, 'find').mockImplementation(
     () => leanResult(linkedSales) as never,
   );
-  vi.spyOn(Sale, 'findByIdAndUpdate').mockResolvedValue(null as never);
+  vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue(leanResult({}) as never);
   vi.spyOn(Sale, 'countDocuments').mockResolvedValue(1 as never);
 };
 
@@ -122,7 +122,9 @@ describe('updateClientDevice repair sale propagation', () => {
         },
       ],
     });
-    expect(Sale.findByIdAndUpdate).toHaveBeenCalledWith(linkedSaleId, {
+    expect(Sale.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: linkedSaleId },
+      { $set: {
       productSnapshot: {
         article: 'REPAIR',
         name: 'Correct name',
@@ -135,7 +137,9 @@ describe('updateClientDevice repair sale propagation', () => {
           name: 'Correct name',
         }),
       ],
-    });
+    } },
+      expect.anything(),
+    );
   });
 
   it('does not update repair sales that no longer match the previous device name', async () => {
@@ -152,6 +156,6 @@ describe('updateClientDevice repair sale propagation', () => {
       isActive: true,
     });
 
-    expect(Sale.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });

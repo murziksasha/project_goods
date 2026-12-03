@@ -17,6 +17,7 @@ import {
   scaleReturnedLineItemCostSnapshots,
   updateSaleLineCosts,
 } from './costing';
+import { flattenSaleUpdate } from './test-helpers';
 
 const svcFixedId = '507f1f77bcf86cd799439101';
 const svcTimeId = '507f1f77bcf86cd799439102';
@@ -630,10 +631,13 @@ describe('sale costing & snapshot domain logic', () => {
     vi.spyOn(Sale, 'findById').mockImplementation(
       () => ({ lean: async () => savedDoc }) as never,
     );
-    vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation((_id, update) => {
+    vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, savedDoc);
       savedDoc = { ...savedDoc, ...(update as Record<string, unknown>) };
       return { lean: async () => savedDoc } as never;
-    });
+    },
+  );
 
     await expect(
       updateSaleLineCosts(
@@ -954,10 +958,13 @@ describe('sale costing & snapshot domain logic', () => {
     vi.spyOn(Sale, 'findById').mockImplementation(
       () => ({ lean: async () => savedDoc }) as never,
     );
-    vi.spyOn(Sale, 'findByIdAndUpdate').mockImplementation((_id, update) => {
+    vi.spyOn(Sale, 'findOneAndUpdate').mockImplementation(
+    (_filter: unknown, rawUpdate: any) => {
+      const update: any = flattenSaleUpdate(rawUpdate, savedDoc);
       savedDoc = { ...savedDoc, ...(update as Record<string, unknown>) };
       return { lean: async () => savedDoc } as never;
-    });
+    },
+  );
 
     // Rejects catalog-priced service even when serviceAuditEnabled is true
     await expect(

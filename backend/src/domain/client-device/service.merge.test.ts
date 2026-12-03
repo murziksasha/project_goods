@@ -123,8 +123,8 @@ describe('mergeClientDevices', () => {
       lean: vi.fn().mockResolvedValue([matchingSale]),
     } as never);
     const saleFindByIdAndUpdate = vi
-      .spyOn(Sale, 'findByIdAndUpdate')
-      .mockResolvedValue({} as never);
+      .spyOn(Sale, 'findOneAndUpdate')
+      .mockReturnValue(leanResult({}) as never);
 
     vi.spyOn(ClientDevice, 'findByIdAndUpdate').mockImplementation(((
       id: string,
@@ -150,12 +150,12 @@ describe('mergeClientDevices', () => {
     expect(result.movedSalesCount).toBe(1);
     expect(saveSpy).toHaveBeenCalled();
     expect(saleFindByIdAndUpdate).toHaveBeenCalledWith(
-      'sale-2',
-      expect.objectContaining({
+      { _id: 'sale-2' },
+      { $set: expect.objectContaining({
         productSnapshot: expect.objectContaining({
           name: 'iPhone 13',
         }),
-      }),
+      }) },
       expect.anything(),
     );
     expect(sourceFindByIdAndDelete).toHaveBeenCalledWith(
@@ -256,8 +256,8 @@ describe('mergeClientDevices', () => {
     } as never);
 
     const saleFindByIdAndUpdate = vi
-      .spyOn(Sale, 'findByIdAndUpdate')
-      .mockResolvedValue({} as never);
+      .spyOn(Sale, 'findOneAndUpdate')
+      .mockReturnValue(leanResult({}) as never);
     const targetFindByIdAndUpdate = vi
       .spyOn(ClientDevice, 'findByIdAndUpdate')
       .mockImplementation(((id: string, update: any) =>
@@ -282,8 +282,8 @@ describe('mergeClientDevices', () => {
     );
 
     expect(saleFindByIdAndUpdate).toHaveBeenCalledWith(
-      'sale-1',
-      {
+      { _id: 'sale-1' },
+      { $set: {
         productSnapshot: {
           article: 'ART-1',
           name: 'iPhone 13',
@@ -298,7 +298,7 @@ describe('mergeClientDevices', () => {
             quantity: 1,
           },
         ],
-      },
+      } },
       expect.anything(),
     );
 

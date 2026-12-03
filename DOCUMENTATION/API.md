@@ -160,7 +160,7 @@ Permission: `system.backups.manage` (except finance snapshot read).
     - otherwise `masterId`, then `assigneeId`
   - `masterIds` and `includeUnassignedMaster` count in `hasSalesListFilters`. Kanban UI rules: [REPAIR_KANBAN_SPEC.md](./REPAIR_KANBAN_SPEC.md#master-filter-kanban-toolbar-only).
   - `recordNumber`, `client`, `product`, `service`, `repairType` (`paid`|`warranty`), `paymentMethod` (`cash`|`non-cash`)
-  - `compact` — `1`/`true`: list projection без `timeline` и `paymentHistory`. Dashboard dump і таблиця шлють `compact=1`; картка довантажує `GET /sales/:id`.
+  - `compact` — `1`/`true`: list projection без `timeline` и `paymentHistory`. Dashboard dump і таблиця шлють `compact=1`; картка довантажує `GET /sales/:id`. Compact rows must never be used as the source of `timeline` for a write (history is append-only on the server).
   - См. политику размера БД: [DATA_RETENTION.md](./DATA_RETENTION.md)
 - `GET /sales/:saleId` — повний документ продажу/замовлення (`timeline`, `paymentHistory`, line items)
   - Permission: ті самі read-права, що й `GET /sales`
@@ -401,6 +401,8 @@ Client status localization rule: keep client status values in original English (
   - Supports `kit` (array of strings, max 20 unique items × 80 chars; invalid → 400). Omitted = unchanged. Kanban / away / chat-only shortcut permissions do not cover kit changes.
   - Supports `kanbanRank` (number) for card ordering within Kanban columns. Rank-only patches require `kanban.use` or `orders.manage`.
   - Manual `Live feed` comment-only saves require `orders.chat`.
+  - Concurrency (2026-12-03): every write is conditional on `expectedUpdatedAt` (`findOneAndUpdate({ _id, updatedAt })`); a stale version returns `409`. Only fields present in the body are written: omitted `lineItems` / `status` / `kit` / `userNote` stay as stored. `timeline` and `paymentHistory` are append-only: send only new entries (`timeline: [entry]`); entries already stored (matched by `id`) are ignored, nothing is removed. Comment-only patches (`{ timeline: [manualEntry], expectedUpdatedAt }`) are appended without the version check, so concurrent comments are all kept. Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
+- `PATCH /sales/:saleId/payment`, `PATCH /sales/:saleId/refund`, `PATCH /sales/:saleId/costs` accept optional `expectedUpdatedAt` (the card version the user saw). A stale value returns `409` before any finance transaction is created. Return endpoints and payment/refund writes are version-guarded and re-applied only when non-financial fields changed meanwhile.
   - Status-only change to `away` (repair or sale; timeline / `issuedById` clear allowed) requires any sale-read permission: `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. Leaving `away` for another status uses the usual manage / `kanban.use` rules. Spec: [Permission_Flow.md](./Permission_Flow.md) · [ORDER_FLOW.md](./ORDER_FLOW.md#shared-status-away-2026-09-15).
   - Repair status/master-only Kanban patches require `kanban.use` or `orders.manage`.
   - Repair status/master-only and rank-only Kanban patches require `kanban.use` or `orders.manage`.

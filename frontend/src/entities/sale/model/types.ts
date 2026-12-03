@@ -100,6 +100,8 @@ export type SalePaymentPayload = {
   targetStatus: 'issued' | 'issuedWithoutRepair' | 'paid';
   author: string;
   issuedById?: string;
+  /** Version the user saw; the server rejects the payment with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SaleRefundPaymentPayload = {
@@ -107,6 +109,8 @@ export type SaleRefundPaymentPayload = {
   amount: string;
   author: string;
   issuedById?: string;
+  /** Version the user saw; the server rejects the refund with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SaleLineCostUpdateItem = {
