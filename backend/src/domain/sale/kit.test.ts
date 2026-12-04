@@ -103,7 +103,7 @@ describe('workspace permission predicates treat kit as a content change', () => 
     expect(isAwayStatusWorkspacePatch(sale, { status: 'away', kit: [] })).toBe(false);
     expect(isAwayStatusWorkspacePatch(sale, { status: 'away' })).toBe(true);
     const timeline = [
-      { id: 't1', author: 'A', message: 'hello', createdAt: '2026-11-18T10:00:00.000Z' },
+      { id: 't1', kind: 'manual', author: 'A', message: 'hello', createdAt: '2026-11-18T10:00:00.000Z' },
     ];
     expect(isManualCommentWorkspacePatch(sale, { timeline, kit: ['сумка'] })).toBe(false);
     expect(isManualCommentWorkspacePatch(sale, { timeline })).toBe(true);
@@ -173,6 +173,7 @@ describe('updateSaleWorkspace kit', () => {
       status: 'new',
       kit: ['ЗП', ' сумка '],
       timeline: [historyEntry],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].kit).toEqual(['ЗП', 'сумка']);
@@ -183,12 +184,21 @@ describe('updateSaleWorkspace kit', () => {
   });
 
   it('keeps the stored kit when the patch does not mention it', async () => {
-    await updateSaleWorkspace(saleId, { kind: 'repair', status: 'new' });
+    await updateSaleWorkspace(saleId, {
+      kind: 'repair',
+      status: 'new',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+    });
     expect(updateCalls[0]).not.toHaveProperty('kit');
   });
 
   it('allows clearing the kit', async () => {
-    await updateSaleWorkspace(saleId, { kind: 'repair', status: 'new', kit: [] });
+    await updateSaleWorkspace(saleId, {
+      kind: 'repair',
+      status: 'new',
+      kit: [],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+    });
     expect(updateCalls[0].kit).toEqual([]);
   });
 
@@ -198,6 +208,7 @@ describe('updateSaleWorkspace kit', () => {
         kind: 'repair',
         status: 'new',
         kit: Array.from({ length: 21 }, (_, i) => `item ${i}`),
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(/20 items/);
     expect(updateCalls).toHaveLength(0);

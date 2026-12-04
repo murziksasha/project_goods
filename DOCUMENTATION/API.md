@@ -134,7 +134,7 @@ Permission: `system.backups.manage` (except finance snapshot read).
 - Sale/order responses include `isFavorite`, a boolean used by the Orders and Sales quick star filters.
 - `PATCH /api/sales/:saleId/favorite`
   - Permission: `orders.manage` for repair orders, `sales.manage` for product sales.
-  - Body: `{ "isFavorite": boolean }`.
+  - Body: `{ "isFavorite": boolean, "expectedUpdatedAt": string }`. Missing/empty `expectedUpdatedAt` returns `400`; stale `expectedUpdatedAt` returns `409` via atomic `findOneAndUpdate({ _id, updatedAt })`.
   - Updates only the persistent favorite/star state and returns the formatted sale/order.
 
 - `GET /sales` - список продаж и заказов (массив, sort `saleDate` desc). Опциональные query:
@@ -186,8 +186,12 @@ Permission: `system.backups.manage` (except finance snapshot read).
     - Product `lineItems[]` must include `productId` (warehouse stock). Catalog-only / manual product lines are rejected.
     - Service `lineItems[]` follow normal service line shape (`kind: "service"`, `name`, `price`, `quantity`, optional `serviceId`).
     - Response sale snapshot includes `isRapidSale: true`; formatted client block reflects the system client.
-- `PUT /sales/:saleId` - обновить продажу или заказ
-- `DELETE /sales/:saleId` - удалить продажу или заказ
+- `PUT /sales/:saleId` - обновить продажу или заказ (требует `expectedUpdatedAt`)
+- `PATCH /sales/:saleId/workspace`, `PATCH /sales/:saleId/costs`, `PATCH /sales/:saleId/payment`, `PATCH /sales/:saleId/refund`, `PATCH /sales/:saleId/return-line-item`, `PATCH /sales/:saleId/return-line-item-serials`, `PATCH /sales/:saleId/return-line-item-stock`, `PATCH /sales/:saleId/return` - мутации существующей продажи/заказа; все требуют `expectedUpdatedAt` (`400 expectedUpdatedAt is required.` при отсутствии/пустой строке, `409` при конфликте версии).
+  - В `PATCH /sales/:saleId/workspace` ветка добавления только ручных комментариев (`isManualCommentWorkspacePatch`) требует наличия/корректности `expectedUpdatedAt` (`400` при отсутствии), но не сравнивает timestamp с БД, чтобы одновременные комментарии не терялись.
+  - `PATCH /sales/:saleId/return-line-item-serials`: только `kind === 'sale'`, принимает `0 < refundAmount <= min(discountedSelectionShare, paidAmount)` и при полном возврате последнего товара с `paidAmount === 0` из `issued` атомарно переводит заказ в `returned` (с `issuedBy` и `statusTransitions`).
+  - `PATCH /sales/:saleId/return`: принимает произвольную сумму `0 < refundAmount <= paidAmount`; примечание транзакции кассы — `Full return` при полном возврате `paidAmount`, иначе `Return`.
+- `DELETE /sales/:saleId` - удалить продажу или заказ; требует `{ "expectedUpdatedAt": string }` в теле (`400` при отсутствии, `409` при несовпадении версии или конкурентном промахе `findOneAndDelete` с откатом восстановленного склада).
 
 ## Employees
 
@@ -278,7 +282,7 @@ Named filter presets for workspaces (orders, warehouse, clients/suppliers, produ
   - Response: `{ items: FinanceTransaction[], total: number, page: number, pageSize: number }`; each item may include `balanceAfter` (post-tx cashbox balance for the affected side)
 - `POST /finance/transactions` - создать финансовую операцию; optional `idempotencyKey` deduplicates repeated manual submissions.
 - `PATCH /finance/transactions/:transactionId` - update a finance transaction. Currently supports updating the `note` field (`{ "note": "..." }`). Trims the value; max 300 characters. Not allowed on cancelled transactions.
-- `POST /finance/transactions/:transactionId/cancel` - cancel an active manual finance transaction (`deposit`, `withdraw`, or `transfer`) during the same business day (`Europe/Kiev`). Creates a linked reverse transaction and marks the original as `cancelled`. Rejects order-linked notes (payment/refund/supplier-order payment patterns). Permission is checked by the original transaction type.
+- `POST /finance/transactions/:transactionId/cancel` - cancel an active manual finance transaction (`deposit`, `withdraw`, or `transfer`) during the same business day (`Europe/Kiev`). Creates a linked reverse transaction and marks the original as `cancelled`. Public callers reject order-linked notes (payment/refund/supplier-order payment patterns); failed `Sale` payment/refund/return writes invoke an internal server-only rollback helper to reverse their newly created order-linked transaction automatically. Permission is checked by the original transaction type.
 - `GET /finance/report` - получить финансовый отчет (cashbox snapshot: totals, today turnover)
 - `GET /finance/profit-report` — P&L / margin report. Permission `finance.view`.
   - Query: `period` (`whole` default \| `day` \| `week` \| `month` \| `year` \| `last30`), optional `dateFrom`/`dateTo` (`YYYY-MM-DD`, overrides period), `source` (`all` default \| `sales` \| `services`), `lossOnly`, `missingCostOnly`, `q`
@@ -373,6 +377,14 @@ Client status localization rule: keep client status values in original English (
   - Stock product creation/updates belong to warehouse flows.
   - Catalogization flows must use `/catalog-products` and must not create stock entries.
 
+## Sale Line Item Return (2026-12-04)
+
+- `PATCH /sales/:saleId/return-line-item`
+  - Returns one whole product line (full quantity and every bound serial) and withdraws `client_refund`.
+  - The sale card does not call this route. Serialized issued lines use `return-line-item-serials`; already-refunded lines use `return-line-item-stock`.
+  - `refundAmount` may be any value above 0 up to the line's discounted share: the same ceiling `return-line-item-serials` uses when every serial of that line is selected, and never above `paidAmount`.
+  - Without a sale discount that share equals `price × quantity`. With a discount it is the line's portion of the order total after discount (`calculateLineItemRefundableAmount`). A higher amount is `400` before stock or cashbox changes. The line is still removed in full for any accepted amount.
+
 ## Sale Serial Returns (2026-05-17)
 
 - `PATCH /sales/:saleId/return-line-item-serials`
@@ -401,8 +413,8 @@ Client status localization rule: keep client status values in original English (
   - Supports `kit` (array of strings, max 20 unique items × 80 chars; invalid → 400). Omitted = unchanged. Kanban / away / chat-only shortcut permissions do not cover kit changes.
   - Supports `kanbanRank` (number) for card ordering within Kanban columns. Rank-only patches require `kanban.use` or `orders.manage`.
   - Manual `Live feed` comment-only saves require `orders.chat`.
-  - Concurrency (2026-12-03): every write is conditional on `expectedUpdatedAt` (`findOneAndUpdate({ _id, updatedAt })`); a stale version returns `409`. Only fields present in the body are written: omitted `lineItems` / `status` / `kit` / `userNote` stay as stored. `timeline` and `paymentHistory` are append-only: send only new entries (`timeline: [entry]`); entries already stored (matched by `id`) are ignored, nothing is removed. Comment-only patches (`{ timeline: [manualEntry], expectedUpdatedAt }`) are appended without the version check, so concurrent comments are all kept. Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
-- `PATCH /sales/:saleId/payment`, `PATCH /sales/:saleId/refund`, `PATCH /sales/:saleId/costs` accept optional `expectedUpdatedAt` (the card version the user saw). A stale value returns `409` before any finance transaction is created. Return endpoints and payment/refund writes are version-guarded and re-applied only when non-financial fields changed meanwhile.
+  - Concurrency (2026-12-03): every write is conditional on `expectedUpdatedAt` (`findOneAndUpdate({ _id, updatedAt })`); a stale version returns `409`. Only fields present in the body are written: omitted `lineItems` / `status` / `kit` / `userNote` stay as stored. `timeline` and `paymentHistory` are append-only: send only new entries (`timeline: [entry]`); entries already stored (matched by `id`) are ignored, nothing is removed. Comment-only patches (new `kind: 'manual'` timeline entries only, with unchanged `userNote` and other workspace fields) are appended without the version check, so concurrent comments are all kept; `userNote` changes and `system` timeline entries are always version-checked. Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
+- `PATCH /sales/:saleId/payment`, `PATCH /sales/:saleId/refund`, `PATCH /sales/:saleId/costs`, `PATCH /sales/:saleId/return-line-item`, `PATCH /sales/:saleId/return-line-item-serials`, `PATCH /sales/:saleId/return-line-item-stock`, and `PATCH /sales/:saleId/return` accept optional `expectedUpdatedAt` (the card version the user saw). A stale value returns `409` before any stock movement or `createFinanceTransaction` is executed. Return endpoints and payment/refund writes are version-guarded and re-applied only when non-financial fields changed meanwhile.
   - Status-only change to `away` (repair or sale; timeline / `issuedById` clear allowed) requires any sale-read permission: `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. Leaving `away` for another status uses the usual manage / `kanban.use` rules. Spec: [Permission_Flow.md](./Permission_Flow.md) · [ORDER_FLOW.md](./ORDER_FLOW.md#shared-status-away-2026-09-15).
   - Repair status/master-only Kanban patches require `kanban.use` or `orders.manage`.
   - Repair status/master-only and rank-only Kanban patches require `kanban.use` or `orders.manage`.

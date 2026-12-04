@@ -176,6 +176,71 @@ describe('Sale write concurrency (multi-window)', () => {
     expect(lineNames()).toEqual(['Діагностика']);
   });
 
+  it('saves userNote with a system timeline entry without touching lineItems or system note', async () => {
+    db.note = 'Created with device';
+    const noteEntry = {
+      id: 'tl-note-1',
+      kind: 'system',
+      author: 'Manager',
+      message: 'Manager updated note.',
+      createdAt: new Date('2026-12-03T10:01:00.000Z'),
+    };
+
+    const updated = await updateSaleWorkspace(saleId, {
+      kind: 'repair',
+      status: 'new',
+      userNote: 'Call before pickup',
+      timeline: [noteEntry],
+      expectedUpdatedAt: T1.toISOString(),
+    } as never);
+
+    const update = vi.mocked(Sale.findOneAndUpdate).mock.calls[0][1] as any;
+    expect(update.$set.userNote).toBe('Call before pickup');
+    expect(update.$set).not.toHaveProperty('lineItems');
+    expect(update.$set).not.toHaveProperty('note');
+    expect(update.$push.timeline.$each).toHaveLength(1);
+    expect(update.$push.timeline.$each[0]).toMatchObject({
+      id: 'tl-note-1',
+      kind: 'system',
+      message: 'Manager updated note.',
+    });
+    expect(updated.userNote).toBe('Call before pickup');
+    expect(updated.note).toBe('Created with device');
+    expect(db.userNote).toBe('Call before pickup');
+    expect(db.note).toBe('Created with device');
+    expect(lineNames()).toEqual(['Діагностика']);
+    expect(db.timeline.map((entry: { id: string }) => entry.id)).toEqual([
+      'tl-note-1',
+      'tl-old',
+    ]);
+  });
+
+  it('rejects a stale userNote + system timeline save with 409 without overwriting userNote', async () => {
+    db = applyUpdate(db, { $set: { userNote: 'First note' } });
+    const noteEntry = {
+      id: 'tl-note-stale',
+      kind: 'system',
+      author: 'Manager',
+      message: 'Manager updated note.',
+      createdAt: new Date('2026-12-03T10:02:00.000Z'),
+    };
+
+    await expect(
+      updateSaleWorkspace(saleId, {
+        kind: 'repair',
+        status: 'new',
+        userNote: 'Second note',
+        timeline: [noteEntry],
+        expectedUpdatedAt: T1.toISOString(),
+      } as never),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(db.userNote).toBe('First note');
+    expect(db.timeline.map((entry: { id: string }) => entry.id)).toEqual([
+      'tl-old',
+    ]);
+  });
+
   it('keeps both live feed comments sent concurrently from two windows', async () => {
     const commentA = {
       id: 'tl-a',
@@ -238,9 +303,13 @@ describe('payment concurrency', () => {
 
   beforeEach(() => {
     vi.spyOn(financeService, 'createFinanceTransaction').mockResolvedValue({
+      id: '507f1f77bcf86cd799439088',
       toCashbox: { name: 'Main' },
       fromCashbox: { name: 'Main' },
     } as never);
+    vi.spyOn(financeService, 'rollbackFinanceTransaction').mockResolvedValue(
+      undefined as never,
+    );
   });
 
   it('rejects a payment from a stale window before booking money', async () => {

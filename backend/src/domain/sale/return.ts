@@ -5,7 +5,9 @@ import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import { createFinanceTransaction } from '../finance/service';
+import { rollbackBookedFinanceTransaction } from './finance-rollback';
 import {
+  requireSaleVersion,
   toAtomicSaleUpdate,
   updateSaleAtomicallyWithRebase,
 } from './atomic-write';
@@ -15,8 +17,8 @@ import {
   type EmployeeCashboxActor,
   assertWorkspaceState,
   calculateLineItemRefundableAmount,
-  calculateLineItemsTotal,
   calculateTotalAfterDiscount,
+  maxRefundForReturnedQuantity,
   receiveProductToWarehouse,
 } from './internal';
 import type { EmployeeDocument } from '../employee/model';
@@ -66,9 +68,23 @@ const buildReturnEvent = ({
   };
 };
 
+type ReturnActor = EmployeeCashboxActor &
+  Partial<Pick<EmployeeDocument, '_id' | 'name' | 'role' | 'permissions'>>;
+
+const buildIssuedByFields = (actor?: ReturnActor | null) => {
+  if (!actor?._id) return {};
+  return {
+    issuedBy: actor._id,
+    issuedBySnapshot: {
+      name: actor.name ?? '',
+      role: actor.role ?? '',
+    },
+  };
+};
+
 const formatReturnSaleResult = (
   updatedSale: SaleDocument,
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   const actorPerm = actor as Pick<EmployeeDocument, 'role' | 'permissions'> | null | undefined;
   return formatSale(updatedSale, {
@@ -87,8 +103,9 @@ export const returnSaleLineItem = async (
     refundAmount?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
@@ -96,6 +113,7 @@ export const returnSaleLineItem = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
   if (sale.kind !== 'sale') {
     throw new HttpError(400, 'Only product sales can be returned this way.');
   }
@@ -113,14 +131,21 @@ export const returnSaleLineItem = async (
   isValidObjectIdOrThrow(productId, 'lineItems.productId');
 
   const refundAmount = Math.round(toNumber(payload.refundAmount) * 100) / 100;
-  const itemTotal = Math.round(lineItem.price * lineItem.quantity * 100) / 100;
+  const maxRefund = maxRefundForReturnedQuantity(
+    sale,
+    lineItem,
+    sale.lineItems ?? [],
+    lineItem.quantity,
+  );
   if (
     !Number.isFinite(refundAmount) ||
     refundAmount <= 0 ||
-    refundAmount > itemTotal ||
-    refundAmount > (sale.paidAmount ?? 0)
+    refundAmount > maxRefund
   ) {
-    throw new HttpError(400, 'Refund amount cannot exceed item total or paid amount.');
+    throw new HttpError(
+      400,
+      'Refund amount cannot exceed the line refundable share or paid amount.',
+    );
   }
 
   const cashboxId = String(payload.cashboxId ?? '').trim();
@@ -131,12 +156,22 @@ export const returnSaleLineItem = async (
   const nextLineItems = (sale.lineItems ?? []).filter((item) => item.id !== lineItemId);
   const nextPaidAmount = Math.max(Math.round(((sale.paidAmount ?? 0) - refundAmount) * 100) / 100, 0);
 
+  assertWorkspaceState(
+    sale.kind,
+    sale.status,
+    nextPaidAmount,
+    nextLineItems,
+    sale.discount,
+    { allowPaidExceedTotal: true },
+  );
+
   const previousProduct = await receiveProductToWarehouse(
     productId,
     lineItem.quantity,
     warehouse,
   );
 
+  let transactionId: string | null = null;
   try {
     const transaction = await createFinanceTransaction({
       type: 'withdraw',
@@ -146,6 +181,7 @@ export const returnSaleLineItem = async (
       note: `Return for sale ${sale.recordNumber ?? sale._id.toString()}: ${lineItem.name}`,
       category: 'client_refund',
     });
+    transactionId = transaction.id ?? null;
     const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
     const nextPaymentHistory = [
       {
@@ -169,14 +205,6 @@ export const returnSaleLineItem = async (
       },
       ...(sale.timeline ?? []),
     ];
-
-    assertWorkspaceState(
-      sale.kind,
-      sale.status,
-      nextPaidAmount,
-      nextLineItems,
-      sale.discount,
-    );
 
     const existingLineReturnEvents = ((sale as unknown as { returnEvents?: ReturnEventValue[] }).returnEvents ?? []);
     const nextReturnEvents = [
@@ -208,6 +236,9 @@ export const returnSaleLineItem = async (
 
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     await Product.findByIdAndUpdate(productId, {
       $inc: { quantity: -lineItem.quantity },
       $set: { purchasePlace: previousProduct.purchasePlace },
@@ -225,8 +256,9 @@ export const returnSaleLineItemBySerials = async (
     refundAmount?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
@@ -234,6 +266,7 @@ export const returnSaleLineItemBySerials = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
   if (sale.kind !== 'sale') {
     throw new HttpError(400, 'Only product sales can be returned this way.');
   }
@@ -289,9 +322,12 @@ export const returnSaleLineItemBySerials = async (
     throw new HttpError(400, 'Serial count cannot exceed line item quantity.');
   }
 
-  const unitPrice = lineItem.quantity > 0 ? lineItem.price : 0;
-  const maxRefundForSelection =
-    Math.round(unitPrice * returnQuantity * 100) / 100;
+  const maxRefundForSelection = maxRefundForReturnedQuantity(
+    sale,
+    lineItem,
+    sale.lineItems ?? [],
+    returnQuantity,
+  );
   const refundAmount = Math.round(toNumber(payload.refundAmount) * 100) / 100;
   if (
     !Number.isFinite(refundAmount) ||
@@ -329,12 +365,32 @@ export const returnSaleLineItemBySerials = async (
               },
         );
 
+  const hasRemainingProductItems = nextLineItems.some(
+    (item) => item.kind === 'product' && item.quantity > 0,
+  );
+  const shouldAutoMarkReturned =
+    sale.kind === 'sale' &&
+    sale.status === 'issued' &&
+    nextPaidAmount <= 0 &&
+    !hasRemainingProductItems;
+  const nextStatus = shouldAutoMarkReturned ? 'returned' : sale.status;
+
+  assertWorkspaceState(
+    sale.kind,
+    nextStatus,
+    nextPaidAmount,
+    nextLineItems,
+    sale.discount,
+    { allowPaidExceedTotal: true },
+  );
+
   const previousProduct = await receiveProductToWarehouse(
     productId,
     returnQuantity,
     warehouse,
   );
 
+  let transactionId: string | null = null;
   try {
     const transaction = await createFinanceTransaction({
       type: 'withdraw',
@@ -344,6 +400,7 @@ export const returnSaleLineItemBySerials = async (
       note: `Serial return for sale ${sale.recordNumber ?? sale._id.toString()}: ${lineItem.name}`,
       category: 'client_refund',
     });
+    transactionId = transaction.id ?? null;
     const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
     const nextPaymentHistory = [
       {
@@ -357,36 +414,44 @@ export const returnSaleLineItemBySerials = async (
       },
       ...(sale.paymentHistory ?? []),
     ];
+    const timelineMessage = shouldAutoMarkReturned
+      ? `Returned serials [${requestedSerialNumbers.join(', ')}] for "${lineItem.name}" to ${warehouse}; refunded ${refundAmount} UAH from ${cashboxName}; status changed to "returned".`
+      : `Returned serials [${requestedSerialNumbers.join(', ')}] for "${lineItem.name}" to ${warehouse}; refunded ${refundAmount} UAH from ${cashboxName}.`;
     const nextTimeline = [
       {
         id: randomUUID(),
         kind: 'system',
         author,
-        message: `Returned serials [${requestedSerialNumbers.join(', ')}] for "${lineItem.name}" to ${warehouse}; refunded ${refundAmount} UAH from ${cashboxName}.`,
+        message: timelineMessage,
         createdAt,
       },
       ...(sale.timeline ?? []),
     ];
 
-    assertWorkspaceState(
-      sale.kind,
-      sale.status,
-      nextPaidAmount,
-      nextLineItems,
-      sale.discount,
-    );
-
-    const existingLineReturnEvents = ((sale as unknown as { returnEvents?: ReturnEventValue[] }).returnEvents ?? []);
+    const saleAny = sale as unknown as {
+      statusTransitions?: StatusTransitionValue[];
+      returnEvents?: ReturnEventValue[];
+    };
+    const existingLineReturnEvents = saleAny.returnEvents ?? [];
     const nextReturnEvents = [
       buildReturnEvent({
         lineItem: lineItem as unknown as Record<string, unknown>,
-        quantity: lineItem.quantity,
+        quantity: returnQuantity,
         refundAmount,
         returnedAt: createdAt,
         actor,
       }),
       ...existingLineReturnEvents,
     ];
+    const nextStatusTransitions = shouldAutoMarkReturned
+      ? buildNextStatusTransitions({
+          existingTransitions: saleAny.statusTransitions ?? [],
+          fromStatus: sale.status ?? null,
+          toStatus: 'returned',
+          employee: actor as unknown as Pick<EmployeeDocument, '_id' | 'name'> | null,
+          now: createdAt,
+        })
+      : undefined;
 
     const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
@@ -394,6 +459,13 @@ export const returnSaleLineItemBySerials = async (
       update: toAtomicSaleUpdate(sale, {
         paidAmount: nextPaidAmount,
         lineItems: nextLineItems,
+        ...(shouldAutoMarkReturned
+          ? {
+              status: 'returned',
+              statusTransitions: nextStatusTransitions,
+              ...buildIssuedByFields(actor),
+            }
+          : {}),
         paymentHistory: nextPaymentHistory,
         timeline: nextTimeline,
         returnEvents: nextReturnEvents,
@@ -406,6 +478,9 @@ export const returnSaleLineItemBySerials = async (
 
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     await Product.findByIdAndUpdate(productId, {
       $inc: { quantity: -returnQuantity },
       $set: { purchasePlace: previousProduct.purchasePlace },
@@ -420,12 +495,14 @@ export const returnSaleLineItemToStock = async (
     lineItemId?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: Pick<EmployeeDocument, '_id' | 'name' | 'role' | 'permissions'> | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
   const sale = await Sale.findById(saleId).lean<SaleDocument | null>();
   if (!sale) throw new HttpError(404, 'Sale not found.');
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
 
   const lineItemId = String(payload.lineItemId ?? '').trim();
   const lineItemIndex = (sale.lineItems ?? []).findIndex(
@@ -479,14 +556,28 @@ export const returnSaleLineItemToStock = async (
   );
 
   try {
+    const hasRemainingProductItems = nextLineItems.some(
+      (item) => item.kind === 'product' && item.quantity > 0,
+    );
+    const shouldAutoMarkReturned =
+      sale.kind === 'sale' &&
+      sale.status === 'issued' &&
+      currentPaidAmount <= 0 &&
+      !hasRemainingProductItems;
+    const nextStatus = shouldAutoMarkReturned ? 'returned' : sale.status;
+
     assertWorkspaceState(
       sale.kind,
-      sale.status,
+      nextStatus,
       currentPaidAmount,
       nextLineItems,
       sale.discount,
     );
-    const existingStockReturnEvents = ((sale as unknown as { returnEvents?: ReturnEventValue[] }).returnEvents ?? []);
+    const saleAny = sale as unknown as {
+      statusTransitions?: StatusTransitionValue[];
+      returnEvents?: ReturnEventValue[];
+    };
+    const existingStockReturnEvents = saleAny.returnEvents ?? [];
     const nextStockReturnEvents = [
       buildReturnEvent({
         lineItem: lineItem as unknown as Record<string, unknown>,
@@ -497,19 +588,38 @@ export const returnSaleLineItemToStock = async (
       }),
       ...existingStockReturnEvents,
     ];
+    const nextStatusTransitions = shouldAutoMarkReturned
+      ? buildNextStatusTransitions({
+          existingTransitions: saleAny.statusTransitions ?? [],
+          fromStatus: sale.status ?? null,
+          toStatus: 'returned',
+          employee: actor as unknown as Pick<EmployeeDocument, '_id' | 'name'> | null,
+          now: createdAt,
+        })
+      : undefined;
+    const timelineMessage = shouldAutoMarkReturned
+      ? `Returned "${lineItem.name}" to ${warehouse} (stock only); status changed to "returned".`
+      : `Returned "${lineItem.name}" to ${warehouse} (stock only).`;
 
     const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
       snapshot: sale,
       update: toAtomicSaleUpdate(sale, {
         lineItems: nextLineItems,
+        ...(shouldAutoMarkReturned
+          ? {
+              status: 'returned',
+              statusTransitions: nextStatusTransitions,
+              ...buildIssuedByFields(actor),
+            }
+          : {}),
         returnEvents: nextStockReturnEvents,
         timeline: [
           {
             id: randomUUID(),
             kind: 'system',
             author,
-            message: `Returned "${lineItem.name}" to ${warehouse} (stock only).`,
+            message: timelineMessage,
             createdAt,
           },
           ...(sale.timeline ?? []),
@@ -534,8 +644,9 @@ export const returnSale = async (
     refundAmount?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
@@ -543,6 +654,7 @@ export const returnSale = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
   if (sale.kind !== 'sale') {
     throw new HttpError(400, 'Only product sales can be returned this way.');
   }
@@ -566,19 +678,13 @@ export const returnSale = async (
   });
 
   const refundAmount = Math.round(toNumber(payload.refundAmount) * 100) / 100;
-  const productTotal = calculateLineItemsTotal(productLineItems);
   const remainingLineItems = lineItems.filter((item) => item.kind !== 'product');
   const currentPaidAmount = Math.round((sale.paidAmount ?? 0) * 100) / 100;
-  const goodsOnlyAmount = Math.max(0, Math.min(productTotal, currentPaidAmount));
-  const isAllowedRefund =
-    Math.abs(refundAmount - goodsOnlyAmount) < 0.005 ||
-    Math.abs(refundAmount - currentPaidAmount) < 0.005;
 
   if (
     !Number.isFinite(refundAmount) ||
     refundAmount <= 0 ||
-    refundAmount > currentPaidAmount ||
-    !isAllowedRefund
+    refundAmount > currentPaidAmount
   ) {
     throw new HttpError(400, 'Refund amount is not valid for this return.');
   }
@@ -593,6 +699,15 @@ export const returnSale = async (
   const warehouse = String(payload.warehouse ?? '').trim() || 'Warehouse';
   const author = String(payload.author ?? '').trim() || 'System';
   const createdAt = new Date();
+
+  assertWorkspaceState(
+    sale.kind,
+    'returned',
+    nextPaidAmount,
+    remainingLineItems,
+    sale.discount,
+    { allowPaidExceedTotal: true },
+  );
 
   const previousProducts: Array<{
     productId: string;
@@ -613,12 +728,10 @@ export const returnSale = async (
     });
   }
 
+  let transactionId: string | null = null;
   try {
-    const hasUnrefundedServices =
-      remainingLineItems.length > 0 &&
-      Math.abs(currentPaidAmount - goodsOnlyAmount) >= 0.005 &&
-      Math.abs(refundAmount - goodsOnlyAmount) < 0.005;
-    const notePrefix = hasUnrefundedServices ? 'Return' : 'Full return';
+    const isFullRefund = Math.abs(refundAmount - currentPaidAmount) < 0.005;
+    const notePrefix = isFullRefund ? 'Full return' : 'Return';
     const orderToken = sale.recordNumber ?? sale._id.toString();
 
     const transaction = await createFinanceTransaction({
@@ -629,6 +742,7 @@ export const returnSale = async (
       note: `${notePrefix} for sale ${orderToken}`,
       category: 'client_refund',
     });
+    transactionId = transaction.id ?? null;
     const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
     const nextPaymentHistory = [
       {
@@ -653,14 +767,6 @@ export const returnSale = async (
       },
       ...(sale.timeline ?? []),
     ];
-
-    assertWorkspaceState(
-      sale.kind,
-      'returned',
-      nextPaidAmount,
-      remainingLineItems,
-      sale.discount,
-    );
 
     const saleAnyForReturn = sale as unknown as {
       statusTransitions?: StatusTransitionValue[];
@@ -698,6 +804,7 @@ export const returnSale = async (
         timeline: nextTimeline,
         statusTransitions: nextReturnTransitions,
         returnEvents: nextFullReturnEvents,
+        ...buildIssuedByFields(actor),
       }),
     });
 
@@ -707,6 +814,9 @@ export const returnSale = async (
 
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     for (const product of previousProducts) {
       await Product.findByIdAndUpdate(product.productId, {
         $inc: { quantity: -product.quantity },

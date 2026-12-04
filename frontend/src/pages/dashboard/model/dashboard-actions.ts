@@ -232,6 +232,7 @@ type DashboardActionParams = {
   mutateDeleteProduct: (productId: string) => Promise<void>;
   mutateDeleteSale: (
     saleId: string,
+    expectedUpdatedAt: string,
   ) => Promise<{ id: string; restoredProductId: string }>;
   mutateCreateService: (
     payload: ServiceCatalogFormValues,
@@ -1518,7 +1519,7 @@ export const createDashboardActions = ({
       }
 
       try {
-        await mutateDeleteSale(sale.id);
+        await mutateDeleteSale(sale.id, sale.updatedAt);
         await safeRefresh(
           refreshProducts,
           i18n.t('dashboard.actions.errors.failedRefreshProducts'),
@@ -1536,6 +1537,15 @@ export const createDashboardActions = ({
           ),
         );
       } catch (requestError) {
+        if (
+          await handleOptimisticConflict(
+            requestError,
+            refreshSales,
+            'dashboard.actions.entities.sale',
+          )
+        ) {
+          return;
+        }
         setError(
           getRequestErrorMessage(
             requestError,

@@ -142,4 +142,70 @@ describe('createSaleWorkspaceUpdateQueue', () => {
     expect(onError).toHaveBeenCalledWith(expect.any(Error), undefined, 'sale-1');
     expect(persist.mock.calls[1]?.[1].lineItems?.[0]?.price).toBe(250);
   });
+
+  it('waits for async onError reload before running the next queued update', async () => {
+    const events: string[] = [];
+    let current = sale({ updatedAt: '2026-01-01T00:00:00.000Z' });
+    let resolveReload!: () => void;
+
+    const persist = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('409 conflict'))
+      .mockImplementationOnce(async (latest: Sale, payload: { lineItems?: Sale['lineItems'] }) => {
+        events.push(`persist2:${latest.updatedAt}`);
+        current = {
+          ...latest,
+          lineItems: payload.lineItems ?? latest.lineItems,
+          updatedAt: '2026-01-01T00:00:05.000Z',
+        };
+        return current;
+      });
+
+    const onError = vi.fn(async () => {
+      events.push('onError:start');
+      await new Promise<void>((resolve) => {
+        resolveReload = resolve;
+      });
+      current = sale({
+        updatedAt: '2026-01-01T00:00:04.000Z',
+      });
+      events.push('onError:end');
+    });
+
+    const queue = createSaleWorkspaceUpdateQueue({
+      persist,
+      getLatestSale: () => current,
+      onError,
+    });
+
+    const first = queue.enqueue('sale-1', () => {
+      events.push('updater1');
+      return { lineItems: current.lineItems };
+    });
+    const second = queue.enqueue('sale-1', (latest) => {
+      events.push(`updater2:${latest.updatedAt}`);
+      return {
+        lineItems: patchLineItemsById(latest.lineItems, 'item-1', undefined, {
+          price: 999,
+        }),
+      };
+    });
+
+    await vi.waitFor(() => {
+      expect(events).toEqual(['updater1', 'onError:start']);
+    });
+    expect(persist).toHaveBeenCalledTimes(1);
+
+    resolveReload();
+
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(events).toEqual([
+      'updater1',
+      'onError:start',
+      'onError:end',
+      'updater2:2026-01-01T00:00:04.000Z',
+      'persist2:2026-01-01T00:00:04.000Z',
+    ]);
+  });
 });

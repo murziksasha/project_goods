@@ -10,6 +10,7 @@ import {
   RefundModal,
   ReturnLineItemModal,
   ReturnSaleModal,
+  ReturnSerialLineModal,
 } from '../modals/OrderPaymentModals';
 import { OrderPrintDialog } from '../modals/OrderPrintDialog';
 import {
@@ -50,6 +51,12 @@ export interface OrdersWorkspaceModalsProps {
   warehouses?: WarehouseItem[];
   isReturnModalLoading: boolean;
   isReturnSaving: boolean;
+  serialReturnSale: Sale | null;
+  serialReturnLineItem: OrderLineItem | null;
+  serialReturnSerials: string[];
+  serialReturnAmount: string;
+  isSerialReturnModalLoading: boolean;
+  isSerialReturnSaving: boolean;
   fullReturnSale: Sale | null;
   returnRefundAmount: string;
   isFullReturnModalLoading: boolean;
@@ -61,6 +68,7 @@ export interface OrdersWorkspaceModalsProps {
   onPaymentSaleClose: () => void;
   onRefundSaleClose: () => void;
   onReturnClose: () => void;
+  onSerialReturnClose: () => void;
   onFullReturnClose: () => void;
   onPrintRequestClose: () => void;
   onWarningClose: () => void;
@@ -70,6 +78,8 @@ export interface OrdersWorkspaceModalsProps {
   onRefundCashboxChange: (cashboxId: string) => void;
   onRefundAmountChange: (amount: string) => void;
   onReturnWarehouseChange: (warehouse: string) => void;
+  onToggleSerialReturnSerial: (serial: string) => void;
+  onSerialReturnAmountChange: (amount: string) => void;
   onReturnRefundAmountChange: (amount: string) => void;
   onOpenPrint: (sale: Sale, lineItems: OrderLineItem[], paidAmount: number) => void;
   onDiscountChange: (discount: {
@@ -79,6 +89,7 @@ export interface OrdersWorkspaceModalsProps {
   onAcceptPayment: (action: PaymentAction) => void | Promise<void>;
   onRefundPayment: () => void | Promise<void>;
   onReturnLineItemToStock: () => void | Promise<void>;
+  onReturnLineItemBySerials: () => void | Promise<void>;
   onReturnFullSaleToStock: () => void | Promise<void>;
 };
 
@@ -105,6 +116,12 @@ export const OrdersWorkspaceModals: React.FC<OrdersWorkspaceModalsProps> = ({
   warehouses,
   isReturnModalLoading,
   isReturnSaving,
+  serialReturnSale,
+  serialReturnLineItem,
+  serialReturnSerials,
+  serialReturnAmount,
+  isSerialReturnModalLoading,
+  isSerialReturnSaving,
   fullReturnSale,
   returnRefundAmount,
   isFullReturnModalLoading,
@@ -116,6 +133,7 @@ export const OrdersWorkspaceModals: React.FC<OrdersWorkspaceModalsProps> = ({
   onPaymentSaleClose,
   onRefundSaleClose,
   onReturnClose,
+  onSerialReturnClose,
   onFullReturnClose,
   onPrintRequestClose,
   onWarningClose,
@@ -125,12 +143,15 @@ export const OrdersWorkspaceModals: React.FC<OrdersWorkspaceModalsProps> = ({
   onRefundCashboxChange,
   onRefundAmountChange,
   onReturnWarehouseChange,
+  onToggleSerialReturnSerial,
+  onSerialReturnAmountChange,
   onReturnRefundAmountChange,
   onOpenPrint,
   onDiscountChange,
   onAcceptPayment,
   onRefundPayment,
   onReturnLineItemToStock,
+  onReturnLineItemBySerials,
   onReturnFullSaleToStock,
 }) => {
   const { t } = useTranslation();
@@ -223,6 +244,29 @@ export const OrdersWorkspaceModals: React.FC<OrdersWorkspaceModalsProps> = ({
           onWarehouseChange={onReturnWarehouseChange}
           onClose={onReturnClose}
           onSubmit={onReturnLineItemToStock}
+        />
+      ) : null}
+
+      {serialReturnSale && serialReturnLineItem ? (
+        <ReturnSerialLineModal
+          sale={serialReturnSale}
+          item={serialReturnLineItem}
+          lineItems={getLineItems(serialReturnSale)}
+          cashboxes={refundCashboxes}
+          selectedCashboxId={selectedRefundCashboxId}
+          selectedSerials={serialReturnSerials}
+          amount={serialReturnAmount}
+          warehouse={returnWarehouse}
+          warehouses={warehouses}
+          paidAmount={getPaidAmount(serialReturnSale)}
+          isLoading={isSerialReturnModalLoading}
+          isSaving={isSerialReturnSaving}
+          onToggleSerial={onToggleSerialReturnSerial}
+          onCashboxChange={onRefundCashboxChange}
+          onAmountChange={onSerialReturnAmountChange}
+          onWarehouseChange={onReturnWarehouseChange}
+          onClose={onSerialReturnClose}
+          onSubmit={onReturnLineItemBySerials}
         />
       ) : null}
 

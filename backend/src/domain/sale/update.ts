@@ -12,7 +12,7 @@ import {
 import { normalizeSalePayload } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import type { SalePayload } from '../shared/types';
-import { assertNotStale, HttpError } from '../../shared/lib/errors';
+import { HttpError } from '../../shared/lib/errors';
 import { withOptionalMongoSession } from '../../shared/lib/mongo-session';
 import {
   getStockDeltas,
@@ -27,7 +27,10 @@ import {
 } from './validators';
 import { attachServiceCatalogIds } from '../service-catalog/service';
 import {
+  assertSaleVersionPresent,
   getNewTimelineEntries,
+  requireSaleVersion,
+  SALE_CONFLICT_MESSAGE,
   updateSaleAtomically,
 } from './atomic-write';
 import { isManualCommentWorkspacePatch } from './workspace-permissions';
@@ -78,10 +81,9 @@ export const updateSale = async (
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
-  assertNotStale(
+  requireSaleVersion(
     payloadInput.expectedUpdatedAt,
     existingSale.updatedAt,
-    'Sale',
   );
 
   const [client, product, manager, master, issuedBy] =
@@ -390,6 +392,7 @@ export const updateSaleWorkspace = async (
     appendedTimeline.length > 0 &&
     isManualCommentWorkspacePatch(existingSale, payloadInput)
   ) {
+    assertSaleVersionPresent(payloadInput.expectedUpdatedAt);
     // Live feed comment: append-only, no version check, never rewrites history.
     const updatedSale = await updateSaleAtomically({
       saleId,
@@ -402,10 +405,9 @@ export const updateSaleWorkspace = async (
         : true,
     });
   }
-  assertNotStale(
+  requireSaleVersion(
     payloadInput.expectedUpdatedAt,
     existingSale.updatedAt,
-    'Sale',
   );
 
   const nextKind =
@@ -713,7 +715,10 @@ export const updateSaleWorkspace = async (
   return result.sale;
 };
 
-export const deleteSale = async (saleId: string) => {
+export const deleteSale = async (
+  saleId: string,
+  payload: { expectedUpdatedAt?: unknown } = {},
+) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
   const existingSale = await Sale.findById(
@@ -722,6 +727,7 @@ export const deleteSale = async (saleId: string) => {
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, existingSale.updatedAt);
 
   const lineItems = existingSale.lineItems?.length
     ? existingSale.lineItems
@@ -750,7 +756,17 @@ export const deleteSale = async (saleId: string) => {
     try {
       await applyStockDeltas(stockDeltas, session);
       stockDeltasApplied = true;
-      await Sale.findByIdAndDelete(saleId, { session });
+      const deletedSale = await Sale.findOneAndDelete(
+        { _id: saleId, updatedAt: existingSale.updatedAt },
+        { session },
+      );
+      if (!deletedSale) {
+        const exists = await Sale.exists({ _id: saleId });
+        if (!exists) {
+          throw new HttpError(404, 'Sale not found.');
+        }
+        throw new HttpError(409, SALE_CONFLICT_MESSAGE);
+      }
     } catch (error) {
       if (stockDeltasApplied && !session) {
         await applyStockDeltas(

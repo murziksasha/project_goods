@@ -81,9 +81,11 @@ const installSpies = () => {
     leanResult({ ...stockProduct, quantity: 4 }) as never,
   );
   vi.spyOn(financeService, 'createFinanceTransaction').mockResolvedValue({
+    id: '507f1f77bcf86cd799439088',
     toCashbox: { name: 'Allowed Cashbox' },
     fromCashbox: { name: 'Allowed Cashbox' },
   } as never);
+  vi.spyOn(financeService, 'rollbackFinanceTransaction').mockResolvedValue({} as never);
 };
 
 beforeEach(() => {
@@ -120,6 +122,7 @@ describe('cashbox authorization enforcement', () => {
             paymentMethod: 'cash',
             action: 'deposit',
             author: 'Manager',
+            expectedUpdatedAt: currentSale.updatedAt.toISOString(),
           },
           nonOwnerEmployee,
         ),
@@ -139,6 +142,7 @@ describe('cashbox authorization enforcement', () => {
             paymentMethod: 'cash',
             action: 'deposit',
             author: 'Cashier',
+            expectedUpdatedAt: currentSale.updatedAt.toISOString(),
           },
           restrictedEmployeeWithoutCashboxes,
         ),
@@ -157,6 +161,7 @@ describe('cashbox authorization enforcement', () => {
           paymentMethod: 'cash',
           action: 'deposit',
           author: 'Manager',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         nonOwnerEmployee,
       );
@@ -178,6 +183,7 @@ describe('cashbox authorization enforcement', () => {
           paymentMethod: 'cash',
           action: 'deposit',
           author: 'Owner',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         ownerEmployee,
       );
@@ -211,6 +217,7 @@ describe('cashbox authorization enforcement', () => {
           action: 'issueWithoutPayment',
           targetStatus: 'issued',
           author: 'Cashier',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         restrictedEmployeeWithoutCashboxes,
       );
@@ -246,6 +253,7 @@ describe('cashbox authorization enforcement', () => {
             cashboxId: 'cashbox-forbidden',
             amount: '200',
             author: 'Manager',
+            expectedUpdatedAt: currentSale.updatedAt.toISOString(),
           },
           nonOwnerEmployee,
         ),
@@ -262,6 +270,7 @@ describe('cashbox authorization enforcement', () => {
           cashboxId: 'cashbox-allowed-2',
           amount: '200',
           author: 'Manager',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         nonOwnerEmployee,
       );
@@ -281,6 +290,7 @@ describe('cashbox authorization enforcement', () => {
           cashboxId: 'any-cashbox',
           amount: '200',
           author: 'Owner',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         ownerEmployee,
       );
@@ -312,6 +322,7 @@ describe('cashbox authorization enforcement', () => {
             refundAmount: '500',
             warehouse: 'Main Warehouse',
             author: 'Manager',
+            expectedUpdatedAt: currentSale.updatedAt.toISOString(),
           },
           nonOwnerEmployee,
         ),
@@ -330,6 +341,7 @@ describe('cashbox authorization enforcement', () => {
           refundAmount: '500',
           warehouse: 'Main Warehouse',
           author: 'Manager',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         nonOwnerEmployee,
       );
@@ -351,6 +363,7 @@ describe('cashbox authorization enforcement', () => {
           refundAmount: '500',
           warehouse: 'Main Warehouse',
           author: 'Owner',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         ownerEmployee,
       );
@@ -381,6 +394,7 @@ describe('cashbox authorization enforcement', () => {
             refundAmount: '500',
             warehouse: 'Main Warehouse',
             author: 'Manager',
+            expectedUpdatedAt: currentSale.updatedAt.toISOString(),
           },
           nonOwnerEmployee,
         ),
@@ -398,6 +412,7 @@ describe('cashbox authorization enforcement', () => {
           refundAmount: '500',
           warehouse: 'Main Warehouse',
           author: 'Manager',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         nonOwnerEmployee,
       );
@@ -418,6 +433,7 @@ describe('cashbox authorization enforcement', () => {
           refundAmount: '500',
           warehouse: 'Main Warehouse',
           author: 'Owner',
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
         },
         ownerEmployee,
       );

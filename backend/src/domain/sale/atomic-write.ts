@@ -1,6 +1,6 @@
 import type { ClientSession } from 'mongoose';
 import { Sale, type SaleDocument } from './model';
-import { HttpError } from '../../shared/lib/errors';
+import { assertNotStale, HttpError } from '../../shared/lib/errors';
 
 /**
  * Atomic Sale writes (see DOCUMENTATION/STATE_MANAGEMENT.md#sale-write-concurrency).
@@ -16,6 +16,31 @@ import { HttpError } from '../../shared/lib/errors';
 
 export const SALE_CONFLICT_MESSAGE =
   'Sale was modified by another user. Reload and try again.';
+
+export const assertSaleVersionPresent = (expected: unknown) => {
+  if (
+    expected === undefined ||
+    expected === null ||
+    String(expected).trim() === ''
+  ) {
+    throw new HttpError(400, 'expectedUpdatedAt is required.');
+  }
+  const parsed = new Date(String(expected));
+  if (Number.isNaN(parsed.getTime())) {
+    throw new HttpError(400, 'Invalid expectedUpdatedAt value.');
+  }
+};
+
+export const requireSaleVersion = (expected: unknown, actual: Date) => {
+  if (
+    expected === undefined ||
+    expected === null ||
+    String(expected).trim() === ''
+  ) {
+    throw new HttpError(400, 'expectedUpdatedAt is required.');
+  }
+  assertNotStale(expected, actual, 'Sale');
+};
 
 export type SaleTimelineEntryInput = {
   id: string;

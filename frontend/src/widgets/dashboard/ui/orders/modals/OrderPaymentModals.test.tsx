@@ -2,7 +2,11 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Sale } from '../../../../../entities/sale';
 import { defaultPrintForms } from '../../../../../entities/settings';
-import { PaymentModal, ReturnSaleModal } from './OrderPaymentModals';
+import {
+  PaymentModal,
+  ReturnSaleModal,
+  ReturnSerialLineModal,
+} from './OrderPaymentModals';
 
 const cashbox = {
   id: 'cashbox-1',
@@ -348,9 +352,11 @@ describe('ReturnSaleModal layout and behavior', () => {
     fireEvent.change(cashboxSelect, { target: { value: 'cashbox-1' } });
     expect(onCashboxChange).toHaveBeenCalledWith('cashbox-1');
 
-    // Refund amount is read-only
+    // Refund amount is editable
     const refundInput = screen.getByDisplayValue('4000');
-    expect(refundInput).toHaveAttribute('readonly');
+    expect(refundInput).not.toHaveAttribute('readonly');
+    fireEvent.change(refundInput, { target: { value: '2500' } });
+    expect(onAmountChange).toHaveBeenCalledWith('2500');
 
     // Click 'Full amount' button calls onAmountChange with paidAmount
     const fullAmountBtn = screen.getByRole('button', { name: 'Full amount' });
@@ -363,37 +369,40 @@ describe('ReturnSaleModal layout and behavior', () => {
     expect(onSubmit).toHaveBeenCalled();
   });
 
-  it('disables submit button when refund amount is invalid (neither goods-only nor full)', () => {
-    render(
-      <ReturnSaleModal
-        sale={sale({ recordNumber: 'r000777' })}
-        lineItems={[
-          {
-            id: 'line-1',
-            kind: 'product',
-            name: 'Tablet 10.1',
-            price: 4000,
-            quantity: 1,
-            warrantyPeriod: 12,
-          },
-        ]}
-        cashboxes={[cashbox]}
-        selectedCashboxId="cashbox-1"
-        amount="3000"
-        warehouse="Service center"
-        paidAmount={4000}
-        isLoading={false}
-        isSaving={false}
-        onCashboxChange={vi.fn()}
-        onAmountChange={vi.fn()}
-        onWarehouseChange={vi.fn()}
-        onClose={vi.fn()}
-        onSubmit={vi.fn()}
-      />,
-    );
+  it('enables arbitrary valid refund amount and disables invalid (<= 0 or > paidAmount)', () => {
+    const commonProps = {
+      sale: sale({ recordNumber: 'r000777' }),
+      lineItems: [
+        {
+          id: 'line-1',
+          kind: 'product' as const,
+          name: 'Tablet 10.1',
+          price: 4000,
+          quantity: 1,
+          warrantyPeriod: 12,
+        },
+      ],
+      cashboxes: [cashbox],
+      selectedCashboxId: 'cashbox-1',
+      warehouse: 'Service center',
+      paidAmount: 4000,
+      isLoading: false,
+      isSaving: false,
+      onCashboxChange: vi.fn(),
+      onAmountChange: vi.fn(),
+      onWarehouseChange: vi.fn(),
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+    };
 
-    const submitBtn = screen.getByRole('button', { name: 'Return sale' });
-    expect(submitBtn).toBeDisabled();
+    const { rerender } = render(<ReturnSaleModal {...commonProps} amount="3000" />);
+    expect(screen.getByRole('button', { name: 'Return sale' })).toBeEnabled();
+
+    rerender(<ReturnSaleModal {...commonProps} amount="0" />);
+    expect(screen.getByRole('button', { name: 'Return sale' })).toBeDisabled();
+
+    rerender(<ReturnSaleModal {...commonProps} amount="4001" />);
+    expect(screen.getByRole('button', { name: 'Return sale' })).toBeDisabled();
   });
 
   it('enables submit button with goods-only amount and allows toggling to full amount and back', () => {
@@ -476,44 +485,156 @@ describe('ReturnSaleModal layout and behavior', () => {
     fireEvent.click(goodsOnlyBtn);
     expect(onAmountChange).toHaveBeenCalledWith('4300');
   });
-  it('disables submit button when refund amount is arbitrary for an order with services', () => {
-    render(
-      <ReturnSaleModal
-        sale={sale({ recordNumber: 'r000964' })}
-        lineItems={[
-          {
-            id: 'line-1',
-            kind: 'product' as const,
-            name: 'Mi Box S',
-            price: 4300,
-            quantity: 1,
-            warrantyPeriod: 12,
-          },
-          {
-            id: 'line-2',
-            kind: 'service' as const,
-            name: 'Diagnostics',
-            price: 700,
-            quantity: 1,
-            warrantyPeriod: 0,
-          },
-        ]}
-        cashboxes={[cashbox]}
-        selectedCashboxId="cashbox-1"
-        amount="2500"
-        warehouse="Service center"
-        paidAmount={5000}
-        isLoading={false}
-        isSaving={false}
-        onCashboxChange={vi.fn()}
-        onAmountChange={vi.fn()}
-        onWarehouseChange={vi.fn()}
-        onClose={vi.fn()}
-        onSubmit={vi.fn()}
+  it('allows arbitrary refund amount for an order with services while keeping Goods only and Full amount presets', () => {
+    const onAmountChange = vi.fn();
+    const mixedProps = {
+      sale: sale({ recordNumber: 'r000964' }),
+      lineItems: [
+        {
+          id: 'line-1',
+          kind: 'product' as const,
+          name: 'Mi Box S',
+          price: 4300,
+          quantity: 1,
+          warrantyPeriod: 12,
+        },
+        {
+          id: 'line-2',
+          kind: 'service' as const,
+          name: 'Diagnostics',
+          price: 700,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+      ],
+      cashboxes: [cashbox],
+      selectedCashboxId: 'cashbox-1',
+      warehouse: 'Service center',
+      paidAmount: 5000,
+      isLoading: false,
+      isSaving: false,
+      onCashboxChange: vi.fn(),
+      onAmountChange,
+      onWarehouseChange: vi.fn(),
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+
+    const { rerender } = render(<ReturnSaleModal {...mixedProps} amount="2500" />);
+
+    expect(screen.getByRole('button', { name: 'Return sale' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Goods only' }));
+    expect(onAmountChange).toHaveBeenCalledWith('4300');
+    fireEvent.click(screen.getByRole('button', { name: 'Full amount' }));
+    expect(onAmountChange).toHaveBeenCalledWith('5000');
+
+    rerender(<ReturnSaleModal {...mixedProps} amount="5001" />);
+    expect(screen.getByRole('button', { name: 'Return sale' })).toBeDisabled();
+  });
+});
+
+describe('ReturnSerialLineModal', () => {
+  const twoSerialItem = {
+    id: 'line-serial-1',
+    kind: 'product' as const,
+    productId: 'prod-serial-1',
+    name: 'NVMe Drive',
+    price: 500,
+    quantity: 2,
+    warrantyPeriod: 12,
+    serialNumbers: ['S000010', 'S000011'],
+  };
+
+  it('caps refund by discounted selection share and paidAmount, enforces min 1 serial, and supports Max for selection', () => {
+    const onToggleSerial = vi.fn();
+    const onAmountChange = vi.fn();
+    const onSubmit = vi.fn();
+
+    const discountedSale = sale({
+      status: 'issued',
+      discount: { mode: 'percent', value: 20 },
+      paidAmount: 800,
+      lineItems: [twoSerialItem],
+    });
+
+    const baseProps = {
+      sale: discountedSale,
+      item: twoSerialItem,
+      lineItems: [twoSerialItem],
+      cashboxes: [cashbox],
+      selectedCashboxId: cashbox.id,
+      warehouse: 'Service center',
+      paidAmount: 800,
+      isLoading: false,
+      isSaving: false,
+      onToggleSerial,
+      onCashboxChange: vi.fn(),
+      onAmountChange,
+      onWarehouseChange: vi.fn(),
+      onClose: vi.fn(),
+      onSubmit,
+    };
+
+    const { rerender } = render(
+      <ReturnSerialLineModal
+        {...baseProps}
+        selectedSerials={['S000010', 'S000011']}
+        amount="800"
       />,
     );
 
-    expect(screen.getByRole('button', { name: 'Return sale' })).toBeDisabled();
+    const checkboxes = screen.getAllByRole('checkbox');
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).toBeChecked();
+    expect(checkboxes[0]).toBeEnabled();
+    expect(checkboxes[1]).toBeEnabled();
+
+    fireEvent.click(checkboxes[1]!);
+    expect(onToggleSerial).toHaveBeenCalledWith('S000011');
+
+    // Only 1 serial selected -> last checked checkbox must be disabled; max share = 400
+    rerender(
+      <ReturnSerialLineModal
+        {...baseProps}
+        selectedSerials={['S000010']}
+        amount="250"
+      />,
+    );
+
+    const singleCheckboxes = screen.getAllByRole('checkbox');
+    expect(singleCheckboxes[0]).toBeChecked();
+    expect(singleCheckboxes[0]).toBeDisabled();
+    expect(singleCheckboxes[1]).not.toBeChecked();
+    expect(singleCheckboxes[1]).toBeEnabled();
+
+    expect(screen.getByText(/Max for selection:/)).toHaveTextContent(/400/);
+    expect(screen.getByRole('button', { name: 'Return product' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Max for selection' }));
+    expect(onAmountChange).toHaveBeenCalledWith('400');
+
+    // Above selection max (400) disables submit even if paidAmount is 800
+    rerender(
+      <ReturnSerialLineModal
+        {...baseProps}
+        selectedSerials={['S000010']}
+        amount="401"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Return product' })).toBeDisabled();
+
+    // PaidAmount lower than selection share (300 < 400) becomes the cap
+    rerender(
+      <ReturnSerialLineModal
+        {...baseProps}
+        paidAmount={300}
+        selectedSerials={['S000010']}
+        amount="350"
+      />,
+    );
+    expect(screen.getByText(/Max for selection:/)).toHaveTextContent(/300/);
+    expect(screen.getByRole('button', { name: 'Return product' })).toBeDisabled();
   });
 });
 

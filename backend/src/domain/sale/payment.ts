@@ -4,8 +4,12 @@ import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import { createFinanceTransaction } from '../finance/service';
-import { updateSaleAtomicallyWithRebase } from './atomic-write';
-import { assertNotStale, HttpError } from '../../shared/lib/errors';
+import { rollbackBookedFinanceTransaction } from './finance-rollback';
+import {
+  requireSaleVersion,
+  updateSaleAtomicallyWithRebase,
+} from './atomic-write';
+import { HttpError } from '../../shared/lib/errors';
 import {
   assertEmployeeCanTransactWithCashbox,
   type EmployeeCashboxActor,
@@ -137,7 +141,7 @@ export const acceptSalePayment = async (
     throw new HttpError(404, 'Sale not found.');
   }
   // Reject payments started from a stale card before any money is booked.
-  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
 
   const action = normalizePaymentAction(payload.action);
   const targetStatus = normalizePaymentTargetStatus(payload.targetStatus);
@@ -213,83 +217,85 @@ export const acceptSalePayment = async (
   const stockDeltas = getPaymentStockDeltas(sale, nextStatus, lineItems);
   await assertStockDeltasAvailable(stockDeltas);
 
-  if (action !== 'issueWithoutPayment') {
-    const cashboxId = String(payload.cashboxId ?? '').trim();
-    const transaction = await createFinanceTransaction({
-      type: 'deposit',
-      amount: String(amount),
-      currency: 'UAH',
-      toCashboxId: cashboxId,
-      note: `Payment for order ${sale.recordNumber ?? sale._id.toString()}`,
-      category: 'client_payment',
-    });
-    const cashboxName = transaction.toCashbox?.name ?? 'Cashbox';
-    newPaymentHistory.unshift({
-      id: randomUUID(),
-      type: 'deposit' as const,
-      paymentMethod,
-      amount,
-      cashboxId,
-      cashboxName,
-      author,
-      createdAt,
-    });
-    newTimeline = [
-      {
-        id: randomUUID(),
-        kind: 'system',
-        author,
-        message: `${author} accepted ${amount} UAH to ${cashboxName} (${paymentMethod}).`,
-        createdAt,
-      },
-      ...newTimeline,
-    ];
-  }
-
-  if (nextStatus !== sale.status) {
-    newTimeline = [
-      {
-        id: randomUUID(),
-        kind: 'system',
-        author,
-        message: `${author} changed status to "${nextStatus}".`,
-        createdAt,
-      },
-      ...newTimeline,
-    ];
-  }
-
-  const saleAny = sale as unknown as {
-    firstStockCommittedAt?: Date | null;
-    completedAt?: Date | null;
-    statusTransitions?: StatusTransitionValue[];
-  };
-  const costEmployee = toCostingEmployee(actor);
-  const preparedCosts = await prepareLineItemsWithCostSnapshots({
-    kind: sale.kind,
-    nextStatus,
-    existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
-    incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
-    existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
-    employee: costEmployee,
-    now: createdAt,
-    canOverrideCosts: true,
-  });
-  const nextStatusTransitions = buildNextStatusTransitions({
-    existingTransitions: saleAny.statusTransitions ?? [],
-    fromStatus: sale.status ?? null,
-    toStatus: nextStatus,
-    employee: costEmployee,
-    now: createdAt,
-  });
-  const nextCompletedAt =
-    saleAny.completedAt ??
-    (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
-      ? createdAt
-      : null);
-
+  let transactionId: string | null = null;
   let stockDeltasApplied = false;
   try {
+    if (action !== 'issueWithoutPayment') {
+      const cashboxId = String(payload.cashboxId ?? '').trim();
+      const transaction = await createFinanceTransaction({
+        type: 'deposit',
+        amount: String(amount),
+        currency: 'UAH',
+        toCashboxId: cashboxId,
+        note: `Payment for order ${sale.recordNumber ?? sale._id.toString()}`,
+        category: 'client_payment',
+      });
+      transactionId = transaction.id ?? null;
+      const cashboxName = transaction.toCashbox?.name ?? 'Cashbox';
+      newPaymentHistory.unshift({
+        id: randomUUID(),
+        type: 'deposit' as const,
+        paymentMethod,
+        amount,
+        cashboxId,
+        cashboxName,
+        author,
+        createdAt,
+      });
+      newTimeline = [
+        {
+          id: randomUUID(),
+          kind: 'system',
+          author,
+          message: `${author} accepted ${amount} UAH to ${cashboxName} (${paymentMethod}).`,
+          createdAt,
+        },
+        ...newTimeline,
+      ];
+    }
+
+    if (nextStatus !== sale.status) {
+      newTimeline = [
+        {
+          id: randomUUID(),
+          kind: 'system',
+          author,
+          message: `${author} changed status to "${nextStatus}".`,
+          createdAt,
+        },
+        ...newTimeline,
+      ];
+    }
+
+    const saleAny = sale as unknown as {
+      firstStockCommittedAt?: Date | null;
+      completedAt?: Date | null;
+      statusTransitions?: StatusTransitionValue[];
+    };
+    const costEmployee = toCostingEmployee(actor);
+    const preparedCosts = await prepareLineItemsWithCostSnapshots({
+      kind: sale.kind,
+      nextStatus,
+      existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
+      incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
+      existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
+      employee: costEmployee,
+      now: createdAt,
+      canOverrideCosts: true,
+    });
+    const nextStatusTransitions = buildNextStatusTransitions({
+      existingTransitions: saleAny.statusTransitions ?? [],
+      fromStatus: sale.status ?? null,
+      toStatus: nextStatus,
+      employee: costEmployee,
+      now: createdAt,
+    });
+    const nextCompletedAt =
+      saleAny.completedAt ??
+      (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
+        ? createdAt
+        : null);
+
     await applyStockDeltas(stockDeltas);
     stockDeltasApplied = true;
 
@@ -330,6 +336,9 @@ export const acceptSalePayment = async (
           : true,
     });
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     if (stockDeltasApplied) {
       await applyStockDeltas(
         stockDeltas.map((delta) => ({
@@ -360,7 +369,7 @@ export const refundSalePayment = async (
     throw new HttpError(404, 'Sale not found.');
   }
   // Reject payments started from a stale card before any money is booked.
-  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
 
   const currentPaidAmount = sale.paidAmount ?? 0;
   const amount = normalizeMoneyAmount(payload.amount, 'Refund amount');
@@ -403,84 +412,87 @@ export const refundSalePayment = async (
     nextPaidAmount,
     lineItems,
     sale.discount,
+    { allowPaidExceedTotal: true },
   );
 
   const stockDeltas = getPaymentStockDeltas(sale, nextStatus, lineItems);
   await assertStockDeltasAvailable(stockDeltas);
 
-  const transaction = await createFinanceTransaction({
-    type: 'withdraw',
-    amount: String(amount),
-    currency: 'UAH',
-    fromCashboxId: cashboxId,
-    note: `Refund for order ${sale.recordNumber ?? sale._id.toString()}`,
-    category: 'client_refund',
-  });
-  const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
-  const newPaymentHistory = [
-    {
-      id: randomUUID(),
-      type: 'refund' as const,
-      paymentMethod: 'cash' as const,
-      amount,
-      cashboxId,
-      cashboxName,
-      author,
-      createdAt,
-    },
-  ];
-  const newTimeline = [
-    ...(shouldDowngradeIssuedStatus
-      ? [
-          {
-            id: randomUUID(),
-            kind: 'system',
-            author,
-            message: `${author} changed status to "${nextStatus}".`,
-            createdAt,
-          },
-        ]
-      : []),
-    {
-      id: randomUUID(),
-      kind: 'system',
-      author,
-      message: `${author} refunded ${amount} UAH from ${cashboxName}.`,
-      createdAt,
-    },
-  ];
-
-  const saleAny = sale as unknown as {
-    firstStockCommittedAt?: Date | null;
-    completedAt?: Date | null;
-    statusTransitions?: StatusTransitionValue[];
-  };
-  const costEmployee = toCostingEmployee(actor);
-  const preparedCosts = await prepareLineItemsWithCostSnapshots({
-    kind: sale.kind,
-    nextStatus,
-    existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
-    incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
-    existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
-    employee: costEmployee,
-    now: createdAt,
-    canOverrideCosts: true,
-  });
-  const nextStatusTransitions = buildNextStatusTransitions({
-    existingTransitions: saleAny.statusTransitions ?? [],
-    fromStatus: sale.status ?? null,
-    toStatus: nextStatus,
-    employee: costEmployee,
-    now: createdAt,
-  });
-  const nextCompletedAt =
-    saleAny.completedAt ??
-    (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
-      ? createdAt
-      : null);
-
+  let transactionId: string | null = null;
   let stockDeltasApplied = false;
   try {
+    const transaction = await createFinanceTransaction({
+      type: 'withdraw',
+      amount: String(amount),
+      currency: 'UAH',
+      fromCashboxId: cashboxId,
+      note: `Refund for order ${sale.recordNumber ?? sale._id.toString()}`,
+      category: 'client_refund',
+    });
+    transactionId = transaction.id ?? null;
+    const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
+    const newPaymentHistory = [
+      {
+        id: randomUUID(),
+        type: 'refund' as const,
+        paymentMethod: 'cash' as const,
+        amount,
+        cashboxId,
+        cashboxName,
+        author,
+        createdAt,
+      },
+    ];
+    const newTimeline = [
+      ...(shouldDowngradeIssuedStatus
+        ? [
+            {
+              id: randomUUID(),
+              kind: 'system',
+              author,
+              message: `${author} changed status to "${nextStatus}".`,
+              createdAt,
+            },
+          ]
+        : []),
+      {
+        id: randomUUID(),
+        kind: 'system',
+        author,
+        message: `${author} refunded ${amount} UAH from ${cashboxName}.`,
+        createdAt,
+      },
+    ];
+
+    const saleAny = sale as unknown as {
+      firstStockCommittedAt?: Date | null;
+      completedAt?: Date | null;
+      statusTransitions?: StatusTransitionValue[];
+    };
+    const costEmployee = toCostingEmployee(actor);
+    const preparedCosts = await prepareLineItemsWithCostSnapshots({
+      kind: sale.kind,
+      nextStatus,
+      existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
+      incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
+      existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
+      employee: costEmployee,
+      now: createdAt,
+      canOverrideCosts: true,
+    });
+    const nextStatusTransitions = buildNextStatusTransitions({
+      existingTransitions: saleAny.statusTransitions ?? [],
+      fromStatus: sale.status ?? null,
+      toStatus: nextStatus,
+      employee: costEmployee,
+      now: createdAt,
+    });
+    const nextCompletedAt =
+      saleAny.completedAt ??
+      (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
+        ? createdAt
+        : null);
+
     await applyStockDeltas(stockDeltas);
     stockDeltasApplied = true;
 
@@ -521,6 +533,9 @@ export const refundSalePayment = async (
           : true,
     });
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     if (stockDeltasApplied) {
       await applyStockDeltas(
         stockDeltas.map((delta) => ({

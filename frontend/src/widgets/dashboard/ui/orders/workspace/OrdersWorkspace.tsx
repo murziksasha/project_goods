@@ -50,6 +50,7 @@ import {
   getSaleById,
   refundSalePayment as refundSalePaymentRequest,
   returnSale as returnSaleRequest,
+  returnSaleLineItemBySerials,
   returnSaleLineItemToStock,
   updateSaleFavorite,
   updateSaleWorkspace,
@@ -130,6 +131,7 @@ import {
   getRepairCompletionDate,
   getRemainingPayment,
   getSalePaidAmount,
+  getSerialSelectionMaxRefund,
   buildAddedItemTimelineMessage,
   buildBoundSerialsTimelineMessage,
   buildChangedStatusTimelineMessage,
@@ -318,6 +320,11 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
   );
   const [returnLineItem, setReturnLineItem] =
     useState<OrderLineItem | null>(null);
+  const [serialReturnSale, setSerialReturnSale] = useState<Sale | null>(null);
+  const [serialReturnLineItem, setSerialReturnLineItem] =
+    useState<OrderLineItem | null>(null);
+  const [serialReturnSerials, setSerialReturnSerials] = useState<string[]>([]);
+  const [serialReturnAmount, setSerialReturnAmount] = useState('');
   const [paymentTargetStatus, setPaymentTargetStatus] =
     useState<PaymentTargetStatus>('issued');
   const [cashboxes, setCashboxes] = useState<Cashbox[]>([]);
@@ -350,6 +357,9 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
   const [isReturnModalLoading, setIsReturnModalLoading] =
     useState(false);
   const [isReturnSaving, setIsReturnSaving] = useState(false);
+  const [isSerialReturnModalLoading, setIsSerialReturnModalLoading] =
+    useState(false);
+  const [isSerialReturnSaving, setIsSerialReturnSaving] = useState(false);
   const [isFullReturnModalLoading, setIsFullReturnModalLoading] =
     useState(false);
   const [isFullReturnSaving, setIsFullReturnSaving] = useState(false);
@@ -756,10 +766,16 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       onSaleUpdate(
         await updateSaleFavorite(sale.id, {
           isFavorite: nextIsFavorite,
+          expectedUpdatedAt: sale.updatedAt,
         }),
       );
     } catch (error) {
       onSaleUpdate(sale);
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(sale.id);
+        onError(getSaleConflictMessage());
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message
@@ -1604,28 +1620,30 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     [t],
   );
   const reloadSaleAfterConflict = useCallback(
-    async (saleId: string) => {
+    async (saleId: string): Promise<Sale | null> => {
       try {
         const freshSale = await getSaleById(saleId);
         if (isSaleResponse(freshSale)) {
           rememberPersistedSale(freshSale);
           onSaleUpdate(freshSale);
+          return freshSale;
         }
       } catch {
         // Keep the conflict message; the next SSE refresh reloads the card.
       }
+      return null;
     },
     [onSaleUpdate],
   );
 
   const handleWorkspaceUpdateError = useCallback(
-    (
+    async (
       error: unknown,
       fallback = t('orders.messages.errors.failedUpdateStatus'),
       saleId?: string,
     ) => {
       if (isSaleConflictError(error)) {
-        if (saleId) void reloadSaleAfterConflict(saleId);
+        if (saleId) await reloadSaleAfterConflict(saleId);
         onError(getSaleConflictMessage());
         return;
       }
@@ -1668,18 +1686,18 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     payload: SaleWorkspaceQueuePayload,
   ) => {
     rememberObservedSale(sale);
-    try {
-      return await workspaceQueue.runExclusive(sale.id, (latest) =>
-        persistSaleWorkspaceRawRef.current(latest, payload),
-      );
-    } catch (error) {
-      if (isSaleConflictError(error)) {
-        // Load the latest version into the card; callers show the message.
-        void reloadSaleAfterConflict(sale.id);
-        throw new Error(getSaleConflictMessage());
+    return workspaceQueue.runExclusive(sale.id, async (latest) => {
+      try {
+        return await persistSaleWorkspaceRawRef.current(latest, payload);
+      } catch (error) {
+        if (isSaleConflictError(error)) {
+          // Load the latest version into the card; callers show the message.
+          await reloadSaleAfterConflict(sale.id);
+          throw new Error(getSaleConflictMessage());
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   };
 
   const queueSaleWorkspaceUpdate = (
@@ -1857,20 +1875,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     onExternalSaleOpenHandled,
     onSelectedSaleIdChange,
   ]);
-
-  const syncReceivedBy = async (sale: Sale, status: OrderStatus) => {
-    if (
-      !currentEmployee?.id ||
-      !shouldCaptureReceivedBy(sale, status)
-    ) {
-      return sale;
-    }
-
-    return persistSaleWorkspace(sale, {
-      status,
-      issuedById: currentEmployee.id,
-    });
-  };
 
   const toggleColumnVisibility = (columnKey: OrdersColumnKey) => {
     setVisibleColumns((current) => {
@@ -2494,7 +2498,14 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       return;
     }
     const saleStatus = normalizeOrderStatus(sale.status);
-    const hasBoundSerials = (item.serialNumbers ?? []).length > 0;
+    const normalizedSerials = Array.from(
+      new Set(
+        (item.serialNumbers ?? [])
+          .map((serial) => String(serial ?? '').trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    );
+    const hasBoundSerials = normalizedSerials.length > 0;
     const isIssuedSaleStatus =
       !isRepairOrder(sale) && saleStatus === 'issued';
     const isRepairFinalStockStatus =
@@ -2521,16 +2532,92 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       return;
     }
 
+    const saleLineItems = getLineItems(sale);
     const itemRefundableTotal = getLineItemRefundableAmount(
       sale,
       item,
-      getLineItems(sale),
+      saleLineItems,
     );
     const currentPaidAmount = getPaidAmount(sale);
     const maxPaidAfterReturn = Math.max(
-      getOrderTotal(sale, getLineItems(sale)) - itemRefundableTotal,
+      getOrderTotal(sale, saleLineItems) - itemRefundableTotal,
       0,
     );
+    const activeWarehouses = warehouses.filter((w) => w.isActive);
+    const initialWarehouse =
+      activeWarehouses[0]?.name ??
+      warehouses[0]?.name ??
+      t('orders.columns.serviceCenter');
+
+    if (
+      isIssuedSaleStatus &&
+      hasBoundSerials &&
+      currentPaidAmount > 0 &&
+      currentPaidAmount > maxPaidAfterReturn
+    ) {
+      if (!canCreateFinanceWithdraw) {
+        onError(t('orders.messages.errors.noRefundPermission'));
+        return;
+      }
+      const initialMaxRefund = getSerialSelectionMaxRefund(
+        sale,
+        item,
+        saleLineItems,
+        normalizedSerials.length,
+        currentPaidAmount,
+      );
+      if (initialMaxRefund <= 0) {
+        setReturnSale(sale);
+        setReturnLineItem(item);
+        setReturnWarehouse(initialWarehouse);
+        setIsReturnModalLoading(false);
+        return;
+      }
+      const lastDepositCashboxId =
+        (sale.paymentHistory ?? []).find(
+          (entry) => entry.type === 'deposit',
+        )?.cashboxId ?? '';
+
+      setSerialReturnSale(sale);
+      setSerialReturnLineItem(item);
+      setSerialReturnSerials(normalizedSerials);
+      setSerialReturnAmount(String(initialMaxRefund));
+      setReturnWarehouse(initialWarehouse);
+      setIsSerialReturnModalLoading(true);
+
+      try {
+        const cashboxData = await getCashboxes();
+        const isOwner = currentEmployee?.role === 'owner';
+        const allowedIds = currentEmployee?.allowedCashboxIds ?? [];
+        const accessibleCashboxes = isOwner
+          ? cashboxData
+          : cashboxData.filter((c) => allowedIds.includes(c.id));
+        setCashboxes(accessibleCashboxes);
+        const matchedLastDeposit = accessibleCashboxes.some(
+          (c) => c.id === lastDepositCashboxId,
+        )
+          ? lastDepositCashboxId
+          : '';
+        setSelectedRefundCashboxId(
+          matchedLastDeposit ||
+            accessibleCashboxes.find((cashbox) => cashbox.isDefault)?.id ||
+            accessibleCashboxes[0]?.id ||
+            '',
+        );
+      } catch (error) {
+        onError(
+          error instanceof Error
+            ? error.message
+            : t('orders.messages.errors.failedLoadCashboxes'),
+        );
+        setSerialReturnSale(null);
+        setSerialReturnLineItem(null);
+      } finally {
+        setIsSerialReturnModalLoading(false);
+      }
+      return;
+    }
+
     if (currentPaidAmount > maxPaidAfterReturn) {
       onError(
         t('orders.messages.errors.refundBeforeLineReturn', {
@@ -2540,12 +2627,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       );
       return;
     }
-
-    const activeWarehouses = warehouses.filter((w) => w.isActive);
-    const initialWarehouse =
-      activeWarehouses[0]?.name ??
-      warehouses[0]?.name ??
-      t('orders.columns.serviceCenter');
 
     setReturnSale(sale);
     setReturnLineItem(item);
@@ -2660,12 +2741,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     sale: Sale,
     itemId: string,
     itemIndex?: number,
-  ) => {
+  ): Promise<boolean> => {
     const currentItems = getLineItems(sale);
     const removedItem =
       currentItems.find((item) => item.id === itemId) ??
       (itemIndex !== undefined ? currentItems[itemIndex] : undefined);
-    if (!removedItem) return;
+    if (!removedItem) return Promise.resolve(false);
     const paidAmount = getPaidAmount(sale);
     if (
       !canRemoveLineItemAfterPayment(
@@ -2677,15 +2758,15 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       )
     ) {
       onError(t('orders.messages.errors.refundBeforeRemoveLine'));
-      return;
+      return Promise.resolve(false);
     }
     if (
       !isOrderEditableStatus(sale, normalizeOrderStatus(sale.status))
     ) {
       onError(t('orders.messages.errors.statusBlocksRemoval'));
-      return;
+      return Promise.resolve(false);
     }
-    queueSaleWorkspaceUpdate(sale, (latest) => {
+    return queueSaleWorkspaceUpdate(sale, (latest) => {
       const latestItems = getLineItems(latest);
       const latestRemovedItem =
         latestItems.find((item) => item.id === itemId) ??
@@ -2694,6 +2775,24 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
           : undefined);
       if (!latestRemovedItem) return null;
       const latestPaidAmount = getPaidAmount(latest);
+      if (
+        !canRemoveLineItemAfterPayment(
+          latestItems,
+          itemId,
+          itemIndex,
+          latestPaidAmount,
+          getDiscount(latest),
+        )
+      ) {
+        onError(t('orders.messages.errors.refundBeforeRemoveLine'));
+        return null;
+      }
+      if (
+        !isOrderEditableStatus(latest, normalizeOrderStatus(latest.status))
+      ) {
+        onError(t('orders.messages.errors.statusBlocksRemoval'));
+        return null;
+      }
       const nextItems = removeLineItemsById(
         latestItems,
         itemId,
@@ -3013,7 +3112,10 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     } catch (error) {
       if (isSaleConflictError(error)) {
         // Order changed in another window: no money was booked; reload it.
-        await reloadSaleAfterConflict(paymentSale.id);
+        const fresh = await reloadSaleAfterConflict(paymentSale.id);
+        if (fresh) {
+          setPaymentSale(fresh);
+        }
         onError(getSaleConflictMessage());
         return;
       }
@@ -3078,7 +3180,10 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       setRefundSale(null);
     } catch (error) {
       if (isSaleConflictError(error)) {
-        await reloadSaleAfterConflict(refundSale.id);
+        const fresh = await reloadSaleAfterConflict(refundSale.id);
+        if (fresh) {
+          setRefundSale(fresh);
+        }
         onError(getSaleConflictMessage());
         return;
       }
@@ -3102,55 +3207,28 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     setIsReturnSaving(true);
 
     try {
-      let updatedSale = await returnSaleLineItemToStock(
+      const updatedSale = await returnSaleLineItemToStock(
         returnSale.id,
         {
           lineItemId: returnLineItem.id,
           warehouse: returnWarehouse,
           author: currentEmployeeName,
+          expectedUpdatedAt: returnSale.updatedAt,
         },
       );
 
-      const hasRemainingProductItems = getLineItems(updatedSale).some(
-        (item) => item.kind === 'product' && item.quantity > 0,
-      );
-      const canAutoMarkReturned =
-        !isRepairOrder(updatedSale) &&
-        normalizeOrderStatus(updatedSale.status) === 'issued' &&
-        getPaidAmount(updatedSale) <= 0 &&
-        !hasRemainingProductItems;
-
-      if (canAutoMarkReturned) {
-        updatedSale = await persistSaleWorkspace(updatedSale, {
-          status: 'returned',
-          issuedById: shouldCaptureReceivedBy(updatedSale, 'returned')
-            ? (currentEmployee?.id ?? '')
-            : '',
-          timeline: [
-            appendTimelineEntry(
-              buildChangedStatusTimelineMessage(
-                currentEmployeeName,
-                updatedSale,
-                'returned',
-              ),
-            ),
-          ],
-        });
-      }
-
       onSaleUpdate(updatedSale);
-      try {
-        await syncReceivedBy(
-          updatedSale,
-          updatedSale.status as OrderStatus,
-        );
-      } catch (syncError) {
-        console.warn('Failed to sync receivedBy after product return:', syncError);
-      }
       onSuccess(t('orders.messages.success.productReturned'));
       setReturnSale(null);
       setReturnLineItem(null);
     } catch (error) {
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(returnSale.id);
+        onError(getSaleConflictMessage());
+        setReturnSale(null);
+        setReturnLineItem(null);
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message
@@ -3158,6 +3236,117 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       );
     } finally {
       setIsReturnSaving(false);
+    }
+  };
+
+  const toggleSerialReturnSerial = (serial: string) => {
+    const normalized = String(serial ?? '').trim().toUpperCase();
+    if (!normalized || !serialReturnSale || !serialReturnLineItem) return;
+    setSerialReturnSerials((current) => {
+      const exists = current.includes(normalized);
+      if (exists && current.length <= 1) return current;
+      const next = exists
+        ? current.filter((item) => item !== normalized)
+        : [...current, normalized];
+      const saleLineItems = getLineItems(serialReturnSale);
+      const paidAmount = getPaidAmount(serialReturnSale);
+      const previousMax = getSerialSelectionMaxRefund(
+        serialReturnSale,
+        serialReturnLineItem,
+        saleLineItems,
+        current.length,
+        paidAmount,
+      );
+      const nextMax = getSerialSelectionMaxRefund(
+        serialReturnSale,
+        serialReturnLineItem,
+        saleLineItems,
+        next.length,
+        paidAmount,
+      );
+      const parsedCurrent = parseMoney(serialReturnAmount);
+      if (
+        Number.isFinite(parsedCurrent) &&
+        Math.abs(parsedCurrent - previousMax) < 0.005
+      ) {
+        setSerialReturnAmount(String(nextMax));
+      }
+      return next;
+    });
+  };
+
+  const returnLineItemBySerials = async () => {
+    if (!serialReturnSale || !serialReturnLineItem || !selectedRefundCashboxId) {
+      return;
+    }
+    if (!canCreateFinanceWithdraw) {
+      onError(t('orders.messages.errors.noRefundPermission'));
+      return;
+    }
+    if (!returnWarehouse.trim()) {
+      onError(t('orders.messages.errors.warehouseRequired'));
+      return;
+    }
+
+    const saleLineItems = getLineItems(serialReturnSale);
+    const paidAmount = getPaidAmount(serialReturnSale);
+    const maxRefund = getSerialSelectionMaxRefund(
+      serialReturnSale,
+      serialReturnLineItem,
+      saleLineItems,
+      serialReturnSerials.length,
+      paidAmount,
+    );
+    const refundAmountValue = parseMoney(serialReturnAmount);
+    if (
+      serialReturnSerials.length === 0 ||
+      !Number.isFinite(refundAmountValue) ||
+      refundAmountValue <= 0 ||
+      refundAmountValue > maxRefund
+    ) {
+      onError(t('orders.messages.errors.invalidReturnRefund'));
+      return;
+    }
+
+    setIsSerialReturnSaving(true);
+
+    try {
+      const updatedSale = await returnSaleLineItemBySerials(
+        serialReturnSale.id,
+        {
+          lineItemId: serialReturnLineItem.id,
+          serialNumbers: serialReturnSerials,
+          cashboxId: selectedRefundCashboxId,
+          refundAmount: String(refundAmountValue),
+          warehouse: returnWarehouse,
+          author: currentEmployeeName,
+          expectedUpdatedAt: serialReturnSale.updatedAt,
+        },
+      );
+      rememberPersistedSale(updatedSale);
+      onSaleUpdate(updatedSale);
+      setCashboxes(await getCashboxes());
+      window.dispatchEvent(
+        new CustomEvent('project-goods:finance-updated'),
+      );
+      onSuccess(t('orders.messages.success.productReturned'));
+      setSerialReturnSale(null);
+      setSerialReturnLineItem(null);
+    } catch (error) {
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(serialReturnSale.id);
+        onError(getSaleConflictMessage());
+        setSerialReturnSale(null);
+        setSerialReturnLineItem(null);
+        return;
+      }
+      onError(
+        error instanceof Error
+          ? error.message
+          : t('orders.messages.errors.failedReturnProduct'),
+      );
+    } finally {
+      setIsSerialReturnSaving(false);
     }
   };
 
@@ -3170,20 +3359,11 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
 
     const refundAmountValue = parseMoney(returnRefundAmount);
     const paidAmount = getPaidAmount(fullReturnSale);
-    const lineItems = getLineItems(fullReturnSale);
-    const productTotal = getLineItemsTotal(
-      lineItems.filter((item) => item.kind === 'product'),
-    );
-    const goodsOnlyAmount = Math.max(0, Math.min(productTotal, paidAmount));
-    const isAllowedRefund =
-      Math.abs(refundAmountValue - goodsOnlyAmount) < 0.005 ||
-      Math.abs(refundAmountValue - paidAmount) < 0.005;
 
     if (
       !Number.isFinite(refundAmountValue) ||
       refundAmountValue <= 0 ||
       refundAmountValue > paidAmount ||
-      !isAllowedRefund ||
       !returnWarehouse.trim()
     ) {
       onError(t('orders.messages.errors.invalidReturnRefund'));
@@ -3198,16 +3378,9 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         refundAmount: String(refundAmountValue),
         warehouse: returnWarehouse,
         author: currentEmployeeName,
+        expectedUpdatedAt: fullReturnSale.updatedAt,
       });
       onSaleUpdate(updatedSale);
-      try {
-        await syncReceivedBy(
-          updatedSale,
-          updatedSale.status as OrderStatus,
-        );
-      } catch (syncError) {
-        console.warn('Failed to sync receivedBy after sale return:', syncError);
-      }
       setCashboxes(await getCashboxes());
       window.dispatchEvent(
         new CustomEvent('project-goods:finance-updated'),
@@ -3215,6 +3388,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       onSuccess(t('orders.messages.success.saleReturned'));
       setFullReturnSale(null);
     } catch (error) {
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(fullReturnSale.id);
+        onError(getSaleConflictMessage());
+        setFullReturnSale(null);
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message
@@ -3374,11 +3553,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       });
       onSuccess(t('orders.messages.success.userNoteUpdated'));
     } catch (error) {
-      onError(
-        error instanceof Error
+      const message =
+        error instanceof Error && error.message
           ? error.message
-          : t('orders.messages.errors.failedSaveUserNote'),
-      );
+          : t('orders.messages.errors.failedSaveUserNote');
+      onError(message);
+      throw error instanceof Error ? error : new Error(message);
     }
   };
 
@@ -3699,6 +3879,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         warehouses={warehouses}
         isReturnModalLoading={isReturnModalLoading}
         isReturnSaving={isReturnSaving}
+        serialReturnSale={serialReturnSale}
+        serialReturnLineItem={serialReturnLineItem}
+        serialReturnSerials={serialReturnSerials}
+        serialReturnAmount={serialReturnAmount}
+        isSerialReturnModalLoading={isSerialReturnModalLoading}
+        isSerialReturnSaving={isSerialReturnSaving}
         fullReturnSale={fullReturnSale}
         returnRefundAmount={returnRefundAmount}
         isFullReturnModalLoading={isFullReturnModalLoading}
@@ -3713,6 +3899,10 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
           setReturnSale(null);
           setReturnLineItem(null);
         }}
+        onSerialReturnClose={() => {
+          setSerialReturnSale(null);
+          setSerialReturnLineItem(null);
+        }}
         onFullReturnClose={() => setFullReturnSale(null)}
         onPrintRequestClose={() => setPrintRequest(null)}
         onWarningClose={() => setWarningMessage(null)}
@@ -3722,6 +3912,8 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         onRefundCashboxChange={setSelectedRefundCashboxId}
         onRefundAmountChange={setRefundAmount}
         onReturnWarehouseChange={setReturnWarehouse}
+        onToggleSerialReturnSerial={toggleSerialReturnSerial}
+        onSerialReturnAmountChange={setSerialReturnAmount}
         onReturnRefundAmountChange={setReturnRefundAmount}
         onOpenPrint={openPrintDialog}
         onDiscountChange={(discount) => {
@@ -3731,6 +3923,7 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         onAcceptPayment={acceptPayment}
         onRefundPayment={refundPayment}
         onReturnLineItemToStock={returnLineItemToStock}
+        onReturnLineItemBySerials={returnLineItemBySerials}
         onReturnFullSaleToStock={returnFullSaleToStock}
       />
     </section>

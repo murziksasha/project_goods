@@ -69,6 +69,8 @@ export type SaleLineItemReturnPayload = {
   refundAmount: string;
   warehouse: string;
   author: string;
+  /** Version the user saw; the server rejects the return with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SaleLineItemSerialReturnPayload = {
@@ -78,11 +80,15 @@ export type SaleLineItemSerialReturnPayload = {
   refundAmount: string;
   warehouse: string;
   author: string;
+  /** Version the user saw; the server rejects the return with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 export type SaleLineItemStockReturnPayload = {
   lineItemId: string;
   warehouse: string;
   author: string;
+  /** Version the user saw; the server rejects the return with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SaleReturnPayload = {
@@ -90,6 +96,8 @@ export type SaleReturnPayload = {
   refundAmount: string;
   warehouse: string;
   author: string;
+  /** Version the user saw; the server rejects the return with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SalePaymentPayload = {
@@ -128,6 +136,8 @@ export type SaleLineCostUpdateItem = {
 export type SaleLineCostsPayload = {
   items: SaleLineCostUpdateItem[];
   reason?: string;
+  /** Version the user saw; the server rejects the update with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SeedResponse = {

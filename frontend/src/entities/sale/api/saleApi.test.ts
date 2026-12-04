@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as http from '../../../shared/api/http';
 import type { Sale, SaleFormValues, SaleWorkspacePayload } from '../model/types';
 
-const { postMock, patchMock, getMock } = vi.hoisted(() => ({
+const { postMock, patchMock, getMock, deleteMock } = vi.hoisted(() => ({
   postMock: vi.fn(),
   patchMock: vi.fn(),
   getMock: vi.fn(),
+  deleteMock: vi.fn(),
 }));
 
 vi.mock('../../../shared/api/http', async (importOriginal) => {
@@ -17,10 +18,13 @@ const restoreHttpMocks = () => {
   vi.spyOn(http.apiClient, 'post').mockImplementation(postMock);
   vi.spyOn(http.apiClient, 'patch').mockImplementation(patchMock);
   vi.spyOn(http.apiClient, 'get').mockImplementation(getMock);
+  vi.spyOn(http.apiClient, 'delete').mockImplementation(deleteMock);
 };
 
 let createSale: typeof import('./saleApi').createSale;
 let updateSaleWorkspace: typeof import('./saleApi').updateSaleWorkspace;
+let updateSaleFavorite: typeof import('./saleApi').updateSaleFavorite;
+let deleteSale: typeof import('./saleApi').deleteSale;
 let getSales: typeof import('./saleApi').getSales;
 let getSaleById: typeof import('./saleApi').getSaleById;
 let getOccupiedSerialNumbers: typeof import('./saleApi').getOccupiedSerialNumbers;
@@ -32,10 +36,13 @@ beforeEach(async () => {
   postMock.mockReset();
   patchMock.mockReset();
   getMock.mockReset();
+  deleteMock.mockReset();
   restoreHttpMocks();
   ({
     createSale,
     updateSaleWorkspace,
+    updateSaleFavorite,
+    deleteSale,
     getSales,
     getSaleById,
     getOccupiedSerialNumbers,
@@ -249,5 +256,36 @@ describe('saleApi response validation', () => {
     await expect(updateSaleWorkspace('sale-1', workspacePayload)).rejects.toThrow(
       'Unexpected sale workspace update response from API.',
     );
+  });
+
+  it('sends expectedUpdatedAt body on deleteSale via axios data option', async () => {
+    deleteMock.mockResolvedValueOnce({
+      data: { id: 'sale-1', restoredProductId: '' },
+    });
+
+    await expect(
+      deleteSale('sale-1', { expectedUpdatedAt: '2026-06-10T10:00:00.000Z' }),
+    ).resolves.toEqual({ id: 'sale-1', restoredProductId: '' });
+
+    expect(deleteMock).toHaveBeenCalledWith('/sales/sale-1', {
+      data: { expectedUpdatedAt: '2026-06-10T10:00:00.000Z' },
+    });
+  });
+
+  it('sends expectedUpdatedAt on updateSaleFavorite', async () => {
+    const favored = { ...sale, isFavorite: true };
+    patchMock.mockResolvedValueOnce({ data: favored });
+
+    await expect(
+      updateSaleFavorite('sale-1', {
+        isFavorite: true,
+        expectedUpdatedAt: '2026-06-10T10:00:00.000Z',
+      }),
+    ).resolves.toBe(favored);
+
+    expect(patchMock).toHaveBeenCalledWith('/sales/sale-1/favorite', {
+      isFavorite: true,
+      expectedUpdatedAt: '2026-06-10T10:00:00.000Z',
+    });
   });
 });

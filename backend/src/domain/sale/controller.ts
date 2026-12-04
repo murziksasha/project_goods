@@ -100,7 +100,13 @@ export const updateFavorite = async (req: Request, res: Response): Promise<void>
       ? 'Current employee does not have permission to manage sales.'
       : 'Current employee does not have permission to manage orders.',
   );
-  res.json(await updateSaleFavorite(saleId, req.body as { isFavorite?: unknown }, employee));
+  res.json(
+    await updateSaleFavorite(
+      saleId,
+      req.body as { isFavorite?: unknown; expectedUpdatedAt?: unknown },
+      employee,
+    ),
+  );
 };
 
 export const updateWorkspace = async (req: Request, res: Response): Promise<void> => {
@@ -147,7 +153,11 @@ export const updateCosts = async (req: Request, res: Response): Promise<void> =>
   res.json(
     await updateSaleLineCosts(
       saleId,
-      req.body as { items?: unknown; reason?: unknown },
+      req.body as {
+        items?: unknown;
+        reason?: unknown;
+        expectedUpdatedAt?: unknown;
+      },
       employee,
     ),
   );
@@ -208,6 +218,11 @@ export const remove = async (req: Request, res: Response): Promise<void> => {
     throw new HttpError(404, 'Sale not found.');
   }
   await requirePermission(req, getSaleManagePermission(existingSale.kind));
-  res.json(await deleteSale(saleId));
+  res.json(
+    await deleteSale(
+      saleId,
+      (req.body ?? {}) as { expectedUpdatedAt?: unknown },
+    ),
+  );
 };
 
