@@ -27,6 +27,8 @@ import type { Sale } from '../../../../../entities/sale/model/types';
 import type { Cashbox } from '../../../../../entities/finance/model/types';
 import type { PrintForm } from '../../../../../entities/settings/model/types';
 import * as clipboard from '../../../../../shared/lib/clipboard';
+import { queryKeys } from '../../../../../shared/api/queryClient';
+import { mergeSaleDetailUpdate } from '../../../../../entities/sale';
 import { OrdersWorkspace } from './OrdersWorkspace';
 import {
   activeOrdersFiltersStorageKey,
@@ -317,6 +319,7 @@ const createTestQueryClient = () =>
 
 const renderWorkspace = (
   props: Partial<ComponentProps<typeof OrdersWorkspace>> = {},
+  options: { queryClient?: QueryClient } = {},
 ) => {
   testSales.length = 0;
   (props.sales ?? []).forEach((sale) => testSales.push(sale));
@@ -342,7 +345,7 @@ const renderWorkspace = (
       pageSize,
     };
   });
-  const queryClient = createTestQueryClient();
+  const queryClient = options.queryClient ?? createTestQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
       <OrdersWorkspace
@@ -3337,5 +3340,145 @@ describe('OrdersWorkspace', () => {
       name: 'Accept to cashbox',
     });
     expect(acceptBtn).toBeDisabled();
+  });
+
+  it('saves userNote with a system timeline entry and updates the card from saleDetail cache', async () => {
+    const queryClient = createTestQueryClient();
+    const onSuccess = vi.fn();
+    updateSaleWorkspaceMock.mockImplementation(
+      async (
+        _saleId: string,
+        payload: { userNote?: string; timeline?: Sale['timeline'] },
+      ) => ({
+        ...sale,
+        userNote: payload.userNote ?? '',
+        timeline: [...(payload.timeline ?? []), ...sale.timeline],
+        updatedAt: '2026-01-01T00:01:00.000Z',
+      }),
+    );
+
+    renderWorkspace(
+      {
+        sales: [sale],
+        onSuccess,
+        onSaleUpdate: (updated) => {
+          queryClient.setQueryData<Sale>(
+            queryKeys.saleDetail(updated.id),
+            (current) => mergeSaleDetailUpdate(current, updated),
+          );
+        },
+      },
+      { queryClient },
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /notes/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    fireEvent.change(screen.getByPlaceholderText('Add your note...'), {
+      target: { value: 'Call before pickup' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+
+    await waitFor(() => {
+      expect(updateSaleWorkspaceMock).toHaveBeenCalledTimes(1);
+    });
+    const [, payload] = updateSaleWorkspaceMock.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(payload).toMatchObject({
+      kind: 'repair',
+      status: 'new',
+      userNote: 'Call before pickup',
+      expectedUpdatedAt: sale.updatedAt,
+      timeline: [
+        expect.objectContaining({
+          kind: 'system',
+        }),
+      ],
+    });
+    expect(await screen.findByText('Call before pickup')).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText('Add your note...'),
+    ).not.toBeInTheDocument();
+    expect(onSuccess).toHaveBeenCalledWith('Note updated.');
+  });
+
+  it('preserves userNote draft on 409 conflict reload and saves on retry against fresh version', async () => {
+    const queryClient = createTestQueryClient();
+    const onError = vi.fn();
+    const onSuccess = vi.fn();
+    const freshSale: Sale = {
+      ...sale,
+      userNote: 'First window note',
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    updateSaleWorkspaceMock
+      .mockRejectedValueOnce(
+        new Error('Sale was modified by another user. Reload and try again.'),
+      )
+      .mockImplementationOnce(
+        async (
+          _saleId: string,
+          payload: { userNote?: string; timeline?: Sale['timeline'] },
+        ) => ({
+          ...freshSale,
+          userNote: payload.userNote ?? '',
+          timeline: [...(payload.timeline ?? []), ...freshSale.timeline],
+          updatedAt: '2026-01-01T00:06:00.000Z',
+        }),
+      );
+
+    renderWorkspace(
+      {
+        sales: [sale],
+        onError,
+        onSuccess,
+        onSaleUpdate: (updated) => {
+          queryClient.setQueryData<Sale>(
+            queryKeys.saleDetail(updated.id),
+            (current) => mergeSaleDetailUpdate(current, updated),
+          );
+        },
+      },
+      { queryClient },
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /notes/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    fireEvent.change(screen.getByPlaceholderText('Add your note...'), {
+      target: { value: 'Second window note' },
+    });
+
+    getSaleByIdMock.mockResolvedValue(freshSale);
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+      );
+      expect(
+        screen.getByRole('button', { name: 'Save note' }),
+      ).toBeEnabled();
+    });
+    expect(
+      screen.getByPlaceholderText('Add your note...'),
+    ).toHaveValue('Second window note');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => {
+      expect(updateSaleWorkspaceMock).toHaveBeenCalledTimes(2);
+    });
+    const [, retryPayload] = updateSaleWorkspaceMock.mock.calls[1] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(retryPayload).toMatchObject({
+      userNote: 'Second window note',
+      expectedUpdatedAt: freshSale.updatedAt,
+    });
+    expect(await screen.findByText('Second window note')).toBeInTheDocument();
+    expect(onSuccess).toHaveBeenCalledWith('Note updated.');
   });
 });

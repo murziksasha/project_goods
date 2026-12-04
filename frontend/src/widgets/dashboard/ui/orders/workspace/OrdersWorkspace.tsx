@@ -3374,11 +3374,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       });
       onSuccess(t('orders.messages.success.userNoteUpdated'));
     } catch (error) {
-      onError(
-        error instanceof Error
+      const message =
+        error instanceof Error && error.message
           ? error.message
-          : t('orders.messages.errors.failedSaveUserNote'),
-      );
+          : t('orders.messages.errors.failedSaveUserNote');
+      onError(message);
+      throw error instanceof Error ? error : new Error(message);
     }
   };
 

@@ -101,7 +101,7 @@ Updated 2026-11-18 (chips UX; the earlier pencil / Cancel / Save editor is remov
 - Manually entered comments use green text and are allowed only for employees with `orders.chat`.
 - New timeline entries store explicit source: `manual` for composer comments and `system` for generated actions. Legacy entries without source keep the existing message-text fallback.
 - Messages are grouped by date with separator lines in the format `-------------- DD/MM/YYYY-------` (e.g. `-------------- 28/06/2026-------`) shown above each day's entries in the live feed.
-- **History is append-only (2026-12-03).** Live feed / order history is never overwritten: each action sends only its new entry, the server adds it with `$push`, and entries already stored are never removed or replaced, even when a window holds a stale card or a compact list row without the timeline. Comments sent at the same time from several windows are all kept (comment-only saves skip the version check). Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
+- **History is append-only (2026-12-03).** Live feed / order history is never overwritten: each action sends only its new entry, the server adds it with `$push`, and entries already stored are never removed or replaced, even when a window holds a stale card or a compact list row without the timeline. Comments sent at the same time from several windows are all kept (manual `kind: 'manual'` comment-only saves skip the version check; `userNote` changes and `system` entries are version-checked). Spec: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
 - **Multi-window edits.** Every other card save (line items, status, master, note, kit, payment) is version-checked. When another window changed the order first, the save is rejected (409), the card reloads the latest version and shows the conflict message; the user repeats the action. The add-item row keeps the typed name/price until the save succeeds. Open cards refresh on live events from other windows.
 - **Adding items (2026-12-03).** Every add path in the line-items panel (the add row via **Add** / Enter, and the quick add of a serialized stock unit picked from a product suggestion) waits for the save: the input is cleared only after a successful save (`onAddLineItem` resolves `true`); on failure or 409 the typed name / price / search stay in the row; repeat clicks or Enter while the add is still saving are ignored (no duplicate lines). Spec: [STATE_MANAGEMENT.md → Frontend rules](./STATE_MANAGEMENT.md#frontend-rules-multi-window).
 
@@ -211,7 +211,7 @@ Updated 2026-11-18 (chips UX; the earlier pencil / Cancel / Save editor is remov
 - Rendered in **light blue** (`#2d8ae3`).
 - Editable via pencil → inline textarea → `Save note` / `Cancel`.
 - Max length: 500 characters.
-- Persisted with `PATCH /sales/:saleId/workspace` (`userNote` field only); successful save appends a system timeline entry (`{{author}} updated note.`).
+- Persisted with `PATCH /sales/:saleId/workspace` (`userNote` plus one `system` timeline entry `{{author}} updated note.`); version-checked via `expectedUpdatedAt`. On failure or `409` conflict, the edit textarea and entered draft stay open so the operator can retry after the card reloads.
 - Editable only in repair statuses allowed by `isOrderEditableStatus` (same rule as other card edits).
 - Any non-empty value forces Notes open globally (shared sale field; not per-browser preference).
 

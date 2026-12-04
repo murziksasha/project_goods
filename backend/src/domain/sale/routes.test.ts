@@ -35,6 +35,7 @@ describe('isManualCommentWorkspacePatch', () => {
         timeline: [
           {
             id: 'comment-1',
+            kind: 'manual',
             author: 'Manager',
             message: 'Need client callback.',
             createdAt: '2026-06-09T10:00:00.000Z',
@@ -61,6 +62,7 @@ describe('isManualCommentWorkspacePatch', () => {
           timeline: [
             {
               id: 'comment-1',
+              kind: 'manual',
               author: 'Master',
               message: 'Diagnostics started.',
               createdAt: '2026-06-09T10:00:00.000Z',
@@ -85,6 +87,7 @@ describe('isManualCommentWorkspacePatch', () => {
         timeline: [
           {
             id: 'system-1',
+            kind: 'system',
             author: 'Manager',
             message: 'Status changed to "In repair".',
             createdAt: '2026-06-09T10:05:00.000Z',
@@ -94,6 +97,117 @@ describe('isManualCommentWorkspacePatch', () => {
         lineItems: [],
       }),
     ).toBe(false);
+  });
+
+  it('returns false when userNote changes together with a system timeline entry', () => {
+    expect(
+      isManualCommentWorkspacePatch(existingSale, {
+        userNote: 'Call before pickup',
+        timeline: [
+          {
+            id: 'system-note-1',
+            kind: 'system',
+            author: 'Manager',
+            message: 'Manager updated note.',
+            createdAt: '2026-06-09T10:05:00.000Z',
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isManualCommentWorkspacePatch(
+        { ...existingSale, userNote: 'Call before pickup' },
+        {
+          userNote: '',
+          timeline: [
+            {
+              id: 'comment-clear-1',
+              kind: 'manual',
+              author: 'Manager',
+              message: 'Cleared.',
+              createdAt: '2026-06-09T10:05:00.000Z',
+            },
+          ],
+        },
+      ),
+    ).toBe(false);
+  });
+
+  it('returns false when a new timeline entry is not manual', () => {
+    expect(
+      isManualCommentWorkspacePatch(existingSale, {
+        timeline: [
+          {
+            id: 'system-1',
+            kind: 'system',
+            author: 'Manager',
+            message: 'Manager updated note.',
+            createdAt: '2026-06-09T10:05:00.000Z',
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isManualCommentWorkspacePatch(existingSale, {
+        timeline: [
+          {
+            id: 'untyped-1',
+            author: 'Manager',
+            message: 'Legacy untyped entry.',
+            createdAt: '2026-06-09T10:05:00.000Z',
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it('returns true when userNote matches saved note and timeline adds a manual entry', () => {
+    expect(
+      isManualCommentWorkspacePatch(
+        { ...existingSale, userNote: 'Call before pickup' },
+        {
+          userNote: '  Call before pickup  ',
+          timeline: [
+            {
+              id: 'comment-2',
+              kind: 'manual',
+              author: 'Manager',
+              message: 'Need client callback.',
+              createdAt: '2026-06-09T10:05:00.000Z',
+            },
+          ],
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it('returns true for a manual-only timeline entry even when stored entries exist', () => {
+    expect(
+      isManualCommentWorkspacePatch(
+        {
+          ...existingSale,
+          timeline: [
+            {
+              id: 'old-1',
+              author: 'Manager',
+              message: 'Order created.',
+              createdAt: '2026-06-09T09:00:00.000Z',
+            },
+          ],
+        },
+        {
+          timeline: [
+            {
+              id: 'comment-3',
+              kind: 'manual',
+              author: 'Manager',
+              message: 'Client confirmed pickup time.',
+              createdAt: '2026-06-09T10:05:00.000Z',
+            },
+          ],
+        },
+      ),
+    ).toBe(true);
   });
 });
 

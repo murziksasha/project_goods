@@ -4460,6 +4460,83 @@ describe('OrderDetailCard notes section', () => {
       document.querySelector('.order-detail-note-toggle'),
     ).toHaveAttribute('aria-expanded', 'true');
   });
+
+  it('keeps the note textarea and draft open when saving fails or another note syncs', async () => {
+    const onSaveUserNote = vi
+      .fn<OrderDetailCardProps['onSaveUserNote']>()
+      .mockRejectedValueOnce(new Error('Conflict'))
+      .mockResolvedValueOnce(undefined);
+    const { rerender } = render(
+      buildCardElement({
+        saleOverride: {
+          id: 'sale-1',
+          kind: 'repair',
+          note: 'Type: repair',
+          userNote: '',
+        },
+        onSaveUserNote,
+      }),
+    );
+
+    fireEvent.click(
+      document.querySelector(
+        '.order-detail-note-toggle',
+      ) as HTMLButtonElement,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Edit note' }),
+    );
+    const textarea = screen.getByPlaceholderText(
+      'Add your note...',
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, {
+      target: { value: 'Call before pickup' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save note' }),
+    );
+
+    await waitFor(() => {
+      expect(onSaveUserNote).toHaveBeenCalledWith(
+        'Call before pickup',
+      );
+      expect(
+        screen.getByRole('button', { name: 'Save note' }),
+      ).toBeEnabled();
+    });
+    expect(
+      screen.getByPlaceholderText('Add your note...'),
+    ).toHaveValue('Call before pickup');
+    expect(
+      screen.getByRole('button', { name: 'Cancel' }),
+    ).toBeInTheDocument();
+
+    // Conflict reload from another window must not wipe the unsaved draft.
+    rerender(
+      buildCardElement({
+        saleOverride: {
+          id: 'sale-1',
+          kind: 'repair',
+          note: 'Type: repair',
+          userNote: 'First window note',
+        },
+        onSaveUserNote,
+      }),
+    );
+    expect(
+      screen.getByPlaceholderText('Add your note...'),
+    ).toHaveValue('Call before pickup');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save note' }),
+    );
+    await waitFor(() => {
+      expect(onSaveUserNote).toHaveBeenCalledTimes(2);
+      expect(
+        screen.queryByPlaceholderText('Add your note...'),
+      ).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe('OrderDetailCard unbound serial issue warning', () => {

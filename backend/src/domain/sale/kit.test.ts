@@ -103,7 +103,7 @@ describe('workspace permission predicates treat kit as a content change', () => 
     expect(isAwayStatusWorkspacePatch(sale, { status: 'away', kit: [] })).toBe(false);
     expect(isAwayStatusWorkspacePatch(sale, { status: 'away' })).toBe(true);
     const timeline = [
-      { id: 't1', author: 'A', message: 'hello', createdAt: '2026-11-18T10:00:00.000Z' },
+      { id: 't1', kind: 'manual', author: 'A', message: 'hello', createdAt: '2026-11-18T10:00:00.000Z' },
     ];
     expect(isManualCommentWorkspacePatch(sale, { timeline, kit: ['сумка'] })).toBe(false);
     expect(isManualCommentWorkspacePatch(sale, { timeline })).toBe(true);
