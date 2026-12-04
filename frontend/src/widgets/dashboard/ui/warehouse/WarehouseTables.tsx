@@ -1230,15 +1230,17 @@ export const StockTable = ({
     }
     if (columnKey === 'supplier') {
       return (
-        <button
-          type='button'
-          className='settings-link-button warehouse-cell-truncate'
-          onClick={() => onEdit(product)}
-        >
-          <TruncatedCell text={supplierLabel}>
-            {supplierLabel}
-          </TruncatedCell>
-        </button>
+        <CopyableValue value={supplierLabel === '-' ? '' : supplierLabel}>
+          <button
+            type='button'
+            className='settings-link-button warehouse-cell-truncate'
+            onClick={() => onEdit(product)}
+          >
+            <TruncatedCell text={supplierLabel}>
+              {supplierLabel}
+            </TruncatedCell>
+          </button>
+        </CopyableValue>
       );
     }
     if (columnKey === 'note') {
