@@ -3,8 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Product } from '../product/model';
 import * as financeService from '../finance/service';
 import { Sale } from './model';
-import { returnSale, returnSaleLineItemToStock } from './service';
+import {
+  returnSale,
+  returnSaleLineItem,
+  returnSaleLineItemBySerials,
+  returnSaleLineItemToStock,
+} from './service';
 import { leanResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
+
+const T1 = new Date('2026-05-31T09:00:00.000Z');
+const T2 = new Date('2026-05-31T10:00:00.000Z');
 
 const lineItem = {
   id: 'li-1',
@@ -110,6 +118,87 @@ describe('returnSaleLineItemToStock', () => {
     });
 
     expect(Sale.findOneAndUpdate).toHaveBeenCalled();
+  });
+
+  it('rejects stale expectedUpdatedAt with 409 before touching stock', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      updatedAt: T2,
+    });
+
+    await expect(
+      returnSaleLineItemToStock('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        warehouse: 'Service center',
+        author: 'QA',
+        expectedUpdatedAt: T1.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Sale was modified by another user. Reload and try again.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('atomically sets returned status, issuedBy, returnEvents, and timeline when last product is returned on an unpaid issued sale', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 0,
+      updatedAt: T2,
+    });
+    const actor = {
+      _id: '507f1f77bcf86cd799439077',
+      name: 'QA Manager',
+      role: 'manager',
+      permissions: [],
+    };
+
+    const result = await returnSaleLineItemToStock(
+      '507f1f77bcf86cd799439012',
+      {
+        lineItemId: lineItem.id,
+        warehouse: 'Service center',
+        author: 'QA Manager',
+        expectedUpdatedAt: T2.toISOString(),
+      },
+      actor as never,
+    );
+
+    expect(result.status).toBe('returned');
+    expect(result.issuedBy).toEqual({
+      id: '507f1f77bcf86cd799439077',
+      name: 'QA Manager',
+      role: 'manager',
+    });
+    const updateCall = vi.mocked(Sale.findOneAndUpdate).mock.calls[0];
+    const rawUpdate = updateCall?.[1] as {
+      $set?: Record<string, unknown>;
+      $push?: Record<string, { $each?: Array<Record<string, unknown>> }>;
+    };
+    expect(rawUpdate.$set).toMatchObject({
+      status: 'returned',
+      issuedBy: '507f1f77bcf86cd799439077',
+      issuedBySnapshot: { name: 'QA Manager', role: 'manager' },
+      lineItems: [],
+      statusTransitions: [
+        expect.objectContaining({
+          fromStatus: 'issued',
+          toStatus: 'returned',
+          changedById: '507f1f77bcf86cd799439077',
+          changedByName: 'QA Manager',
+        }),
+      ],
+    });
+    expect(rawUpdate.$push?.returnEvents?.$each).toHaveLength(1);
+    expect(rawUpdate.$push?.timeline?.$each?.[0]?.message).toContain(
+      'Returned "Wireless Mouse" to Service center (stock only)',
+    );
+    expect(rawUpdate.$push?.timeline?.$each?.[0]?.message).toContain(
+      'returned',
+    );
   });
 });
 
@@ -249,5 +338,130 @@ describe('returnSale', () => {
         author: 'Tester',
       }),
     ).rejects.toThrow('Refund amount is not valid for this return.');
+  });
+
+  it('rejects stale expectedUpdatedAt with 409 before touching stock or cashbox', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+
+    await expect(
+      returnSale('507f1f77bcf86cd799439012', {
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T1.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Sale was modified by another user. Reload and try again.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('records issuedBy and creates a single cashbox refund when expectedUpdatedAt matches', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+    const actor = {
+      _id: '507f1f77bcf86cd799439077',
+      name: 'Cashier',
+      role: 'owner',
+      allowedCashboxIds: [],
+    };
+
+    const result = await returnSale(
+      '507f1f77bcf86cd799439012',
+      {
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Cashier',
+        expectedUpdatedAt: T2.toISOString(),
+      },
+      actor as never,
+    );
+
+    expect(result.status).toBe('returned');
+    expect(result.issuedBy).toEqual({
+      id: '507f1f77bcf86cd799439077',
+      name: 'Cashier',
+      role: 'owner',
+    });
+    const updateCall = vi.mocked(Sale.findOneAndUpdate).mock.calls[0];
+    const rawUpdate = updateCall?.[1] as { $set?: Record<string, unknown> };
+    expect(rawUpdate.$set).toMatchObject({
+      status: 'returned',
+      issuedBy: '507f1f77bcf86cd799439077',
+      issuedBySnapshot: { name: 'Cashier', role: 'owner' },
+    });
+    expect(financeService.createFinanceTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('returnSaleLineItem & returnSaleLineItemBySerials version check', () => {
+  it('returnSaleLineItem rejects stale expectedUpdatedAt with 409 before touching stock or cashbox', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+
+    await expect(
+      returnSaleLineItem('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T1.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Sale was modified by another user. Reload and try again.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('returnSaleLineItemBySerials rejects stale expectedUpdatedAt with 409 before touching stock or cashbox', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+
+    await expect(
+      returnSaleLineItemBySerials('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T1.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Sale was modified by another user. Reload and try again.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });

@@ -45,6 +45,8 @@ const {
   useSupplierOrdersQueryMock,
   acceptSalePaymentMock,
   refundSalePaymentMock,
+  returnSaleLineItemToStockMock,
+  returnSaleMock,
   updateSaleFavoriteMock,
   updateSaleWorkspaceMock,
   getSaleByIdMock,
@@ -67,6 +69,8 @@ const {
   })),
   acceptSalePaymentMock: vi.fn(),
   refundSalePaymentMock: vi.fn(),
+  returnSaleLineItemToStockMock: vi.fn(),
+  returnSaleMock: vi.fn(),
   updateSaleFavoriteMock: vi.fn(),
   updateSaleWorkspaceMock: vi.fn(),
   getSaleByIdMock: vi.fn(),
@@ -90,6 +94,8 @@ vi.mock(
       ...actual,
       acceptSalePayment: acceptSalePaymentMock,
       refundSalePayment: refundSalePaymentMock,
+      returnSaleLineItemToStock: returnSaleLineItemToStockMock,
+      returnSale: returnSaleMock,
       updateSaleFavorite: updateSaleFavoriteMock,
       updateSaleWorkspace: updateSaleWorkspaceMock,
       getSaleById: getSaleByIdMock,
@@ -173,6 +179,10 @@ const restoreApiMocks = () => {
   vi.spyOn(saleApi, 'refundSalePayment').mockImplementation(
     refundSalePaymentMock,
   );
+  vi.spyOn(saleApi, 'returnSaleLineItemToStock').mockImplementation(
+    returnSaleLineItemToStockMock,
+  );
+  vi.spyOn(saleApi, 'returnSale').mockImplementation(returnSaleMock);
   vi.spyOn(saleApi, 'updateSaleFavorite').mockImplementation(
     updateSaleFavoriteMock,
   );
@@ -198,6 +208,8 @@ beforeEach(() => {
   scrollDashboardMainToTopMock.mockReset();
   acceptSalePaymentMock.mockReset();
   refundSalePaymentMock.mockReset();
+  returnSaleLineItemToStockMock.mockReset();
+  returnSaleMock.mockReset();
   updateSaleFavoriteMock.mockReset();
   updateSaleWorkspaceMock.mockReset();
   getSaleByIdMock.mockReset();
@@ -3480,5 +3492,291 @@ describe('OrdersWorkspace', () => {
     });
     expect(await screen.findByText('Second window note')).toBeInTheDocument();
     expect(onSuccess).toHaveBeenCalledWith('Note updated.');
+  });
+
+  it('sends expectedUpdatedAt on line-item stock return without calling updateSaleWorkspace for returned status', async () => {
+    const onSuccess = vi.fn();
+    const onSaleUpdate = vi.fn();
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-issued-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 0,
+      salePrice: 350,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'Wireless Mouse',
+          price: 350,
+          quantity: 1,
+          warrantyPeriod: 0,
+          serialNumbers: ['S000001'],
+        },
+      ],
+    };
+    const returnedSale: Sale = {
+      ...issuedSale,
+      status: 'returned',
+      lineItems: [],
+      issuedBy: {
+        id: 'manager-1',
+        name: 'Manager',
+        role: 'manager',
+      },
+      updatedAt: '2026-01-01T00:01:00.000Z',
+    };
+    returnSaleLineItemToStockMock.mockResolvedValueOnce(returnedSale);
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: ['orders.view', 'orders.manage', 'sales.manage'],
+      },
+      onSaleUpdate,
+      onSuccess,
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Return' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Return product' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return product' }));
+
+    await waitFor(() => {
+      expect(returnSaleLineItemToStockMock).toHaveBeenCalledWith(
+        'sale-issued-1',
+        expect.objectContaining({
+          lineItemId: 'li-1',
+          expectedUpdatedAt: issuedSale.updatedAt,
+        }),
+      );
+    });
+    expect(updateSaleWorkspaceMock).not.toHaveBeenCalled();
+    expect(onSaleUpdate).toHaveBeenCalledWith(returnedSale);
+    expect(onSuccess).toHaveBeenCalledWith('Product returned to stock.');
+  });
+
+  it('sends expectedUpdatedAt and selected refund amount on full sale return', async () => {
+    const onSuccess = vi.fn();
+    const onSaleUpdate = vi.fn();
+    getCashboxesMock.mockResolvedValue([cashbox]);
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-full-return-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 5000,
+      salePrice: 5000,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'Wireless Mouse',
+          price: 350,
+          quantity: 1,
+          warrantyPeriod: 0,
+          serialNumbers: ['S000001'],
+        },
+        {
+          id: 'li-2',
+          kind: 'service',
+          name: 'Consultation',
+          price: 4650,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+      ],
+    };
+    const returnedSale: Sale = {
+      ...issuedSale,
+      status: 'returned',
+      paidAmount: 0,
+      lineItems: [issuedSale.lineItems![1]],
+      updatedAt: '2026-01-01T00:02:00.000Z',
+    };
+    returnSaleMock.mockResolvedValueOnce(returnedSale);
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: [
+          'orders.view',
+          'sales.manage',
+          'finance.transactions.withdraw',
+        ],
+      },
+      onSaleUpdate,
+      onSuccess,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Issued' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Returned' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Return sale' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Full amount' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Return sale' }));
+
+    await waitFor(() => {
+      expect(returnSaleMock).toHaveBeenCalledWith(
+        'sale-full-return-1',
+        expect.objectContaining({
+          cashboxId: cashbox.id,
+          refundAmount: '5000',
+          expectedUpdatedAt: issuedSale.updatedAt,
+        }),
+      );
+    });
+    expect(updateSaleWorkspaceMock).not.toHaveBeenCalled();
+    expect(onSaleUpdate).toHaveBeenCalledWith(returnedSale);
+    expect(onSuccess).toHaveBeenCalledWith(
+      'Sale returned, products moved back to stock, and refund completed.',
+    );
+  });
+
+  it('reloads card, shows conflict error, and closes stock-return modal on 409', async () => {
+    const onError = vi.fn();
+    const onSaleUpdate = vi.fn();
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-conflict-return-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 0,
+      salePrice: 350,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'Wireless Mouse',
+          price: 350,
+          quantity: 1,
+          warrantyPeriod: 0,
+          serialNumbers: ['S000001'],
+        },
+      ],
+    };
+    const freshSale: Sale = {
+      ...issuedSale,
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    returnSaleLineItemToStockMock.mockRejectedValueOnce(
+      new Error('Sale was modified by another user. Reload and try again.'),
+    );
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: ['orders.view', 'orders.manage', 'sales.manage'],
+      },
+      onSaleUpdate,
+      onError,
+    });
+    getSaleByIdMock.mockResolvedValue(freshSale);
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Return' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Return product' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return product' }));
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+      );
+    });
+    expect(getSaleByIdMock).toHaveBeenCalledWith('sale-conflict-return-1');
+    expect(onSaleUpdate).toHaveBeenCalledWith(freshSale);
+    expect(
+      screen.queryByRole('heading', { name: 'Return product' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('reloads card, shows conflict error, and closes full-return modal on 409', async () => {
+    const onError = vi.fn();
+    const onSaleUpdate = vi.fn();
+    getCashboxesMock.mockResolvedValue([cashbox]);
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-conflict-full-return-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 350,
+      salePrice: 350,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'Wireless Mouse',
+          price: 350,
+          quantity: 1,
+          warrantyPeriod: 0,
+          serialNumbers: ['S000001'],
+        },
+      ],
+    };
+    const freshSale: Sale = {
+      ...issuedSale,
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    returnSaleMock.mockRejectedValueOnce(
+      new Error('Sale was modified by another user. Reload and try again.'),
+    );
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: [
+          'orders.view',
+          'sales.manage',
+          'finance.transactions.withdraw',
+        ],
+      },
+      onSaleUpdate,
+      onError,
+    });
+    getSaleByIdMock.mockResolvedValue(freshSale);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Issued' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Returned' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Return sale' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Return sale' }));
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+      );
+    });
+    expect(getSaleByIdMock).toHaveBeenCalledWith('sale-conflict-full-return-1');
+    expect(onSaleUpdate).toHaveBeenCalledWith(freshSale);
+    expect(
+      screen.queryByRole('heading', { name: 'Return sale' }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -238,7 +238,7 @@ Related: [SALE_FLOW.md](./SALE_FLOW.md) · [ORDER_CARD.md](./ORDER_CARD.md) · [
 - For `issued` sale return completion:
   - after required refund is completed and product is received back to stock,
   - if product line items are fully returned and `paidAmount = 0`,
-  - status is auto-switched to `returned`.
+  - the same stock-return request (`PATCH /sales/:saleId/return-line-item-stock`) atomically switches status to `returned` (with `issuedBy`); on `409` conflict the modal closes and reloads the latest card before any stock change.
 
 ## Service Remove Rules
 
@@ -264,5 +264,6 @@ Related: [SALE_FLOW.md](./SALE_FLOW.md) · [ORDER_CARD.md](./ORDER_CARD.md) · [
       - When `paidAmount === goodsOnlyAmount`, the button remains **`Full amount`** and reapplies `paidAmount`.
     - Submit is enabled when refund amount matches either `goodsOnlyAmount` or `paidAmount` (and `> 0`, `<= paidAmount`). Arbitrary amounts are rejected.
     - Full-sale return with goods-only refund returns product lines to stock and leaves non-product services on the returned order; full refund returns product lines and zeroes client payment.
+    - Both line-item stock return and full-sale return (`PATCH /sales/:saleId/return`) send `expectedUpdatedAt`; on `409` conflict the modal closes and reloads the card without touching stock or creating a refund transaction.
   - Responsive behavior (<= 720px): collapses to a single column where all fields stack vertically at full width; `.payment-cash-button` maintains a touch-friendly min-height of 38px.
 

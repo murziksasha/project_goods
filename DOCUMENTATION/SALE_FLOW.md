@@ -536,7 +536,7 @@ Shown only on **Orders → Sales** (not the repair Orders tab) when `lineItems.l
 
 - For `issued` sale, if user receives product back to warehouse and no product line items remain in order:
   - and `paidAmount = 0` after refund,
-  - system auto-sets sale status to `returned`.
+  - the same stock-return request (`PATCH /sales/:saleId/return-line-item-stock`) atomically auto-sets sale status to `returned` (with `issuedBy`); on `409` stale version the modal closes and reloads the card before stock changes.
 - This removes deadlock scenario:
   - `Return` asks for refund first,
   - while status remains non-editable.
@@ -572,6 +572,7 @@ Shown only on **Orders → Sales** (not the repair Orders tab) when `lineItems.l
     - Submit is enabled when refund amount matches either `goodsOnlyAmount` or `paidAmount` (and `> 0`, `<= paidAmount`). Arbitrary partial amounts are rejected client-side and server-side.
     - Full-sale return with goods-only refund returns product lines to stock, refunds the product total, and leaves any non-product services with remaining paid amount on the returned order.
     - Full-sale return with full refund returns product lines to stock and closes client payment (`paidAmount = 0`).
+    - Both line-item stock return and full-sale return send `expectedUpdatedAt`; on `409` conflict the modal closes and reloads the card before stock or cashbox updates run.
   - On mobile/small screens (<= 720px), all fields collapse into a single vertical column (`grid-template-columns: 1fr`); `.payment-cash-button` maintains a touch-friendly min-height of 38px.
 
 ## Historical Cost Snapshots & Audited Product Costs (2026-11-12)

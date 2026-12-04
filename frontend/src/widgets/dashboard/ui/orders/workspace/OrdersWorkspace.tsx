@@ -1858,20 +1858,6 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     onSelectedSaleIdChange,
   ]);
 
-  const syncReceivedBy = async (sale: Sale, status: OrderStatus) => {
-    if (
-      !currentEmployee?.id ||
-      !shouldCaptureReceivedBy(sale, status)
-    ) {
-      return sale;
-    }
-
-    return persistSaleWorkspace(sale, {
-      status,
-      issuedById: currentEmployee.id,
-    });
-  };
-
   const toggleColumnVisibility = (columnKey: OrdersColumnKey) => {
     setVisibleColumns((current) => {
       const currentColumns = current[activeTab];
@@ -3102,55 +3088,28 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     setIsReturnSaving(true);
 
     try {
-      let updatedSale = await returnSaleLineItemToStock(
+      const updatedSale = await returnSaleLineItemToStock(
         returnSale.id,
         {
           lineItemId: returnLineItem.id,
           warehouse: returnWarehouse,
           author: currentEmployeeName,
+          expectedUpdatedAt: returnSale.updatedAt,
         },
       );
 
-      const hasRemainingProductItems = getLineItems(updatedSale).some(
-        (item) => item.kind === 'product' && item.quantity > 0,
-      );
-      const canAutoMarkReturned =
-        !isRepairOrder(updatedSale) &&
-        normalizeOrderStatus(updatedSale.status) === 'issued' &&
-        getPaidAmount(updatedSale) <= 0 &&
-        !hasRemainingProductItems;
-
-      if (canAutoMarkReturned) {
-        updatedSale = await persistSaleWorkspace(updatedSale, {
-          status: 'returned',
-          issuedById: shouldCaptureReceivedBy(updatedSale, 'returned')
-            ? (currentEmployee?.id ?? '')
-            : '',
-          timeline: [
-            appendTimelineEntry(
-              buildChangedStatusTimelineMessage(
-                currentEmployeeName,
-                updatedSale,
-                'returned',
-              ),
-            ),
-          ],
-        });
-      }
-
       onSaleUpdate(updatedSale);
-      try {
-        await syncReceivedBy(
-          updatedSale,
-          updatedSale.status as OrderStatus,
-        );
-      } catch (syncError) {
-        console.warn('Failed to sync receivedBy after product return:', syncError);
-      }
       onSuccess(t('orders.messages.success.productReturned'));
       setReturnSale(null);
       setReturnLineItem(null);
     } catch (error) {
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(returnSale.id);
+        onError(getSaleConflictMessage());
+        setReturnSale(null);
+        setReturnLineItem(null);
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message
@@ -3198,16 +3157,9 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         refundAmount: String(refundAmountValue),
         warehouse: returnWarehouse,
         author: currentEmployeeName,
+        expectedUpdatedAt: fullReturnSale.updatedAt,
       });
       onSaleUpdate(updatedSale);
-      try {
-        await syncReceivedBy(
-          updatedSale,
-          updatedSale.status as OrderStatus,
-        );
-      } catch (syncError) {
-        console.warn('Failed to sync receivedBy after sale return:', syncError);
-      }
       setCashboxes(await getCashboxes());
       window.dispatchEvent(
         new CustomEvent('project-goods:finance-updated'),
@@ -3215,6 +3167,12 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       onSuccess(t('orders.messages.success.saleReturned'));
       setFullReturnSale(null);
     } catch (error) {
+      if (isSaleConflictError(error)) {
+        await reloadSaleAfterConflict(fullReturnSale.id);
+        onError(getSaleConflictMessage());
+        setFullReturnSale(null);
+        return;
+      }
       onError(
         error instanceof Error
           ? error.message

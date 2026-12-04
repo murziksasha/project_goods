@@ -120,7 +120,7 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 | `PATCH /sales/:saleId/workspace` (status-only to `away`) | Any sale-read permission: `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. |
 | `PATCH /sales/:saleId/workspace` (repair status/master-only) | `kanban.use` or `orders.manage`. |
 | `PATCH /sales/:saleId/workspace` (other changes) | `orders.manage` or `sales.manage` by sale kind. |
-| `PATCH /sales/:saleId/return-line-item-stock` | `orders.manage` or `inventory.manage`. |
+| `PATCH /sales/:saleId/return-line-item-stock` | `orders.manage` or `inventory.manage`. Body includes `expectedUpdatedAt` (`409` before stock update). |
 
 ### Warehouse Settings
 | Endpoint | Required access |

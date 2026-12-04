@@ -9,7 +9,7 @@ import {
   toAtomicSaleUpdate,
   updateSaleAtomicallyWithRebase,
 } from './atomic-write';
-import { HttpError } from '../../shared/lib/errors';
+import { assertNotStale, HttpError } from '../../shared/lib/errors';
 import {
   assertEmployeeCanTransactWithCashbox,
   type EmployeeCashboxActor,
@@ -66,9 +66,23 @@ const buildReturnEvent = ({
   };
 };
 
+type ReturnActor = EmployeeCashboxActor &
+  Partial<Pick<EmployeeDocument, '_id' | 'name' | 'role' | 'permissions'>>;
+
+const buildIssuedByFields = (actor?: ReturnActor | null) => {
+  if (!actor?._id) return {};
+  return {
+    issuedBy: actor._id,
+    issuedBySnapshot: {
+      name: actor.name ?? '',
+      role: actor.role ?? '',
+    },
+  };
+};
+
 const formatReturnSaleResult = (
   updatedSale: SaleDocument,
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   const actorPerm = actor as Pick<EmployeeDocument, 'role' | 'permissions'> | null | undefined;
   return formatSale(updatedSale, {
@@ -87,8 +101,9 @@ export const returnSaleLineItem = async (
     refundAmount?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
@@ -96,6 +111,7 @@ export const returnSaleLineItem = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
   if (sale.kind !== 'sale') {
     throw new HttpError(400, 'Only product sales can be returned this way.');
   }
@@ -225,8 +241,9 @@ export const returnSaleLineItemBySerials = async (
     refundAmount?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
@@ -234,6 +251,7 @@ export const returnSaleLineItemBySerials = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
   if (sale.kind !== 'sale') {
     throw new HttpError(400, 'Only product sales can be returned this way.');
   }
@@ -420,12 +438,14 @@ export const returnSaleLineItemToStock = async (
     lineItemId?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: Pick<EmployeeDocument, '_id' | 'name' | 'role' | 'permissions'> | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
   const sale = await Sale.findById(saleId).lean<SaleDocument | null>();
   if (!sale) throw new HttpError(404, 'Sale not found.');
+  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
 
   const lineItemId = String(payload.lineItemId ?? '').trim();
   const lineItemIndex = (sale.lineItems ?? []).findIndex(
@@ -479,14 +499,28 @@ export const returnSaleLineItemToStock = async (
   );
 
   try {
+    const hasRemainingProductItems = nextLineItems.some(
+      (item) => item.kind === 'product' && item.quantity > 0,
+    );
+    const shouldAutoMarkReturned =
+      sale.kind === 'sale' &&
+      sale.status === 'issued' &&
+      currentPaidAmount <= 0 &&
+      !hasRemainingProductItems;
+    const nextStatus = shouldAutoMarkReturned ? 'returned' : sale.status;
+
     assertWorkspaceState(
       sale.kind,
-      sale.status,
+      nextStatus,
       currentPaidAmount,
       nextLineItems,
       sale.discount,
     );
-    const existingStockReturnEvents = ((sale as unknown as { returnEvents?: ReturnEventValue[] }).returnEvents ?? []);
+    const saleAny = sale as unknown as {
+      statusTransitions?: StatusTransitionValue[];
+      returnEvents?: ReturnEventValue[];
+    };
+    const existingStockReturnEvents = saleAny.returnEvents ?? [];
     const nextStockReturnEvents = [
       buildReturnEvent({
         lineItem: lineItem as unknown as Record<string, unknown>,
@@ -497,19 +531,38 @@ export const returnSaleLineItemToStock = async (
       }),
       ...existingStockReturnEvents,
     ];
+    const nextStatusTransitions = shouldAutoMarkReturned
+      ? buildNextStatusTransitions({
+          existingTransitions: saleAny.statusTransitions ?? [],
+          fromStatus: sale.status ?? null,
+          toStatus: 'returned',
+          employee: actor as unknown as Pick<EmployeeDocument, '_id' | 'name'> | null,
+          now: createdAt,
+        })
+      : undefined;
+    const timelineMessage = shouldAutoMarkReturned
+      ? `Returned "${lineItem.name}" to ${warehouse} (stock only); status changed to "returned".`
+      : `Returned "${lineItem.name}" to ${warehouse} (stock only).`;
 
     const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
       snapshot: sale,
       update: toAtomicSaleUpdate(sale, {
         lineItems: nextLineItems,
+        ...(shouldAutoMarkReturned
+          ? {
+              status: 'returned',
+              statusTransitions: nextStatusTransitions,
+              ...buildIssuedByFields(actor),
+            }
+          : {}),
         returnEvents: nextStockReturnEvents,
         timeline: [
           {
             id: randomUUID(),
             kind: 'system',
             author,
-            message: `Returned "${lineItem.name}" to ${warehouse} (stock only).`,
+            message: timelineMessage,
             createdAt,
           },
           ...(sale.timeline ?? []),
@@ -534,8 +587,9 @@ export const returnSale = async (
     refundAmount?: unknown;
     warehouse?: unknown;
     author?: unknown;
+    expectedUpdatedAt?: unknown;
   },
-  actor?: EmployeeCashboxActor | null,
+  actor?: ReturnActor | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
@@ -543,6 +597,7 @@ export const returnSale = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  assertNotStale(payload.expectedUpdatedAt, sale.updatedAt, 'Sale');
   if (sale.kind !== 'sale') {
     throw new HttpError(400, 'Only product sales can be returned this way.');
   }
@@ -698,6 +753,7 @@ export const returnSale = async (
         timeline: nextTimeline,
         statusTransitions: nextReturnTransitions,
         returnEvents: nextFullReturnEvents,
+        ...buildIssuedByFields(actor),
       }),
     });
 
