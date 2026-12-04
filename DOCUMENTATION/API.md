@@ -134,7 +134,7 @@ Permission: `system.backups.manage` (except finance snapshot read).
 - Sale/order responses include `isFavorite`, a boolean used by the Orders and Sales quick star filters.
 - `PATCH /api/sales/:saleId/favorite`
   - Permission: `orders.manage` for repair orders, `sales.manage` for product sales.
-  - Body: `{ "isFavorite": boolean }`.
+  - Body: `{ "isFavorite": boolean, "expectedUpdatedAt": string }`. Missing/empty `expectedUpdatedAt` returns `400`; stale `expectedUpdatedAt` returns `409` via atomic `findOneAndUpdate({ _id, updatedAt })`.
   - Updates only the persistent favorite/star state and returns the formatted sale/order.
 
 - `GET /sales` - список продаж и заказов (массив, sort `saleDate` desc). Опциональные query:
@@ -186,8 +186,12 @@ Permission: `system.backups.manage` (except finance snapshot read).
     - Product `lineItems[]` must include `productId` (warehouse stock). Catalog-only / manual product lines are rejected.
     - Service `lineItems[]` follow normal service line shape (`kind: "service"`, `name`, `price`, `quantity`, optional `serviceId`).
     - Response sale snapshot includes `isRapidSale: true`; formatted client block reflects the system client.
-- `PUT /sales/:saleId` - обновить продажу или заказ
-- `DELETE /sales/:saleId` - удалить продажу или заказ
+- `PUT /sales/:saleId` - обновить продажу или заказ (требует `expectedUpdatedAt`)
+- `PATCH /sales/:saleId/workspace`, `PATCH /sales/:saleId/costs`, `PATCH /sales/:saleId/payment`, `PATCH /sales/:saleId/refund`, `PATCH /sales/:saleId/return-line-item`, `PATCH /sales/:saleId/return-line-item-serials`, `PATCH /sales/:saleId/return-line-item-stock`, `PATCH /sales/:saleId/return` - мутации существующей продажи/заказа; все требуют `expectedUpdatedAt` (`400 expectedUpdatedAt is required.` при отсутствии/пустой строке, `409` при конфликте версии).
+  - В `PATCH /sales/:saleId/workspace` ветка добавления только ручных комментариев (`isManualCommentWorkspacePatch`) требует наличия/корректности `expectedUpdatedAt` (`400` при отсутствии), но не сравнивает timestamp с БД, чтобы одновременные комментарии не терялись.
+  - `PATCH /sales/:saleId/return-line-item-serials`: только `kind === 'sale'`, принимает `0 < refundAmount <= min(discountedSelectionShare, paidAmount)` и при полном возврате последнего товара с `paidAmount === 0` из `issued` атомарно переводит заказ в `returned` (с `issuedBy` и `statusTransitions`).
+  - `PATCH /sales/:saleId/return`: принимает произвольную сумму `0 < refundAmount <= paidAmount`; примечание транзакции кассы — `Full return` при полном возврате `paidAmount`, иначе `Return`.
+- `DELETE /sales/:saleId` - удалить продажу или заказ; требует `{ "expectedUpdatedAt": string }` в теле (`400` при отсутствии, `409` при несовпадении версии или конкурентном промахе `findOneAndDelete` с откатом восстановленного склада).
 
 ## Employees
 
@@ -278,7 +282,7 @@ Named filter presets for workspaces (orders, warehouse, clients/suppliers, produ
   - Response: `{ items: FinanceTransaction[], total: number, page: number, pageSize: number }`; each item may include `balanceAfter` (post-tx cashbox balance for the affected side)
 - `POST /finance/transactions` - создать финансовую операцию; optional `idempotencyKey` deduplicates repeated manual submissions.
 - `PATCH /finance/transactions/:transactionId` - update a finance transaction. Currently supports updating the `note` field (`{ "note": "..." }`). Trims the value; max 300 characters. Not allowed on cancelled transactions.
-- `POST /finance/transactions/:transactionId/cancel` - cancel an active manual finance transaction (`deposit`, `withdraw`, or `transfer`) during the same business day (`Europe/Kiev`). Creates a linked reverse transaction and marks the original as `cancelled`. Rejects order-linked notes (payment/refund/supplier-order payment patterns). Permission is checked by the original transaction type.
+- `POST /finance/transactions/:transactionId/cancel` - cancel an active manual finance transaction (`deposit`, `withdraw`, or `transfer`) during the same business day (`Europe/Kiev`). Creates a linked reverse transaction and marks the original as `cancelled`. Public callers reject order-linked notes (payment/refund/supplier-order payment patterns); failed `Sale` payment/refund/return writes invoke an internal server-only rollback helper to reverse their newly created order-linked transaction automatically. Permission is checked by the original transaction type.
 - `GET /finance/report` - получить финансовый отчет (cashbox snapshot: totals, today turnover)
 - `GET /finance/profit-report` — P&L / margin report. Permission `finance.view`.
   - Query: `period` (`whole` default \| `day` \| `week` \| `month` \| `year` \| `last30`), optional `dateFrom`/`dateTo` (`YYYY-MM-DD`, overrides period), `source` (`all` default \| `sales` \| `services`), `lossOnly`, `missingCostOnly`, `q`

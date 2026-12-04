@@ -77,9 +77,13 @@ const installSpies = () => {
     leanResult({ ...stockProduct, quantity: 1 }) as never,
   );
   vi.spyOn(financeService, 'createFinanceTransaction').mockResolvedValue({
+    id: '507f1f77bcf86cd799439088',
     toCashbox: { name: 'Основная' },
     fromCashbox: { name: 'Основная' },
   } as never);
+  vi.spyOn(financeService, 'rollbackFinanceTransaction').mockResolvedValue(
+    undefined as never,
+  );
 };
 
 beforeEach(() => {
@@ -100,6 +104,7 @@ describe('sale payment/refund finance coupling', () => {
       action: 'depositAndIssue',
       targetStatus: 'issued',
       author: 'Manager',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(financeService.createFinanceTransaction).toHaveBeenCalledWith({
@@ -123,6 +128,7 @@ describe('sale payment/refund finance coupling', () => {
       { $inc: { quantity: -1 } },
       expect.objectContaining({ returnDocument: 'after' }),
     );
+    expect(financeService.rollbackFinanceTransaction).not.toHaveBeenCalled();
   });
 
   it('does not create a deposit when issuing would violate payment rules', async () => {
@@ -136,6 +142,7 @@ describe('sale payment/refund finance coupling', () => {
         action: 'depositAndIssue',
         targetStatus: 'issued',
         author: 'Manager',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow('Product shipped but payment has not been received.');
 
@@ -154,6 +161,7 @@ describe('sale payment/refund finance coupling', () => {
       cashboxId: 'cashbox-1',
       amount: '100',
       author: 'Manager',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(financeService.createFinanceTransaction).toHaveBeenCalledWith({
@@ -176,6 +184,7 @@ describe('sale payment/refund finance coupling', () => {
       { $inc: { quantity: 1 } },
       expect.objectContaining({ returnDocument: 'after' }),
     );
+    expect(financeService.rollbackFinanceTransaction).not.toHaveBeenCalled();
   });
 
   it('rejects refund over paid amount before creating finance transaction', async () => {
@@ -189,6 +198,7 @@ describe('sale payment/refund finance coupling', () => {
         cashboxId: 'cashbox-1',
         amount: '100',
         author: 'Manager',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow('Refund amount cannot exceed the paid amount.');
 
@@ -211,6 +221,7 @@ describe('sale payment/refund finance coupling', () => {
       action: 'deposit',
       targetStatus: 'paid',
       author: 'Manager',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(financeService.createFinanceTransaction).toHaveBeenCalledWith({
@@ -245,6 +256,7 @@ describe('sale payment/refund finance coupling', () => {
       action: 'deposit',
       targetStatus: 'issued',
       author: 'Manager',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(financeService.createFinanceTransaction).toHaveBeenCalled();
@@ -269,6 +281,7 @@ describe('sale payment/refund finance coupling', () => {
       action: 'deposit',
       targetStatus: 'issued',
       author: 'Technician',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(financeService.createFinanceTransaction).toHaveBeenCalledWith(
@@ -293,6 +306,7 @@ describe('sale payment/refund finance coupling', () => {
       action: 'deposit',
       targetStatus: 'issued',
       author: 'Tech',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
     expect(updatedWith.paidAmount).toBe(290);
     expect(updatedWith.status).toBe('paid');
@@ -321,6 +335,7 @@ describe('sale payment/refund finance coupling', () => {
       action: 'deposit',
       targetStatus: 'paid',
       author: 'Tech',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
     expect(updatedSvc.paidAmount).toBe(190);
     expect(updatedSvc.status).toBe('paid');
@@ -352,7 +367,107 @@ describe('sale payment/refund finance coupling', () => {
         action: 'deposit',
         targetStatus: 'paid',
         author: 'Tech',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow('Payment amount cannot exceed the remaining balance.');
+  });
+
+  it('rejects payment and refund with 400 when expectedUpdatedAt is missing', async () => {
+    setupPaymentMocks({
+      ...buildSale(),
+      status: 'issued',
+      paidAmount: 290,
+    });
+
+    await expect(
+      acceptSalePayment(saleId, {
+        cashboxId: 'cashbox-1',
+        amount: '50',
+        paymentMethod: 'cash',
+        action: 'deposit',
+        targetStatus: 'issued',
+        author: 'Manager',
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+
+    await expect(
+      refundSalePayment(saleId, {
+        cashboxId: 'cashbox-1',
+        amount: '50',
+        author: 'Manager',
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rolls back finance transaction and stock when acceptSalePayment sale write hits 409', async () => {
+    setupPaymentMocks(buildSale());
+    vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue(leanResult(null) as never);
+    vi.spyOn(Sale, 'exists').mockResolvedValue({ _id: saleId } as never);
+
+    await expect(
+      acceptSalePayment(saleId, {
+        cashboxId: 'cashbox-1',
+        amount: '290',
+        paymentMethod: 'cash',
+        action: 'depositAndIssue',
+        targetStatus: 'issued',
+        author: 'Manager',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+    });
+
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledTimes(1);
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
+      lineItem.productId,
+      { $inc: { quantity: 1 } },
+      expect.anything(),
+    );
+  });
+
+  it('rolls back finance transaction and stock in refundSalePayment even if rollback throws', async () => {
+    setupPaymentMocks({
+      ...buildSale(),
+      status: 'issued',
+      paidAmount: 290,
+    });
+    vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue({
+      lean: vi.fn().mockRejectedValue(new Error('Mongo write failed')),
+    } as never);
+    vi.spyOn(financeService, 'rollbackFinanceTransaction').mockRejectedValue(
+      new Error('Rollback failed'),
+    );
+
+    await expect(
+      refundSalePayment(saleId, {
+        cashboxId: 'cashbox-1',
+        amount: '100',
+        author: 'Manager',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+      }),
+    ).rejects.toThrow('Mongo write failed');
+
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledTimes(1);
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
+      lineItem.productId,
+      { $inc: { quantity: -1 } },
+      expect.anything(),
+    );
   });
 });

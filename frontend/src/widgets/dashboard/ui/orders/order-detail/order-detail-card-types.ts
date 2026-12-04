@@ -60,7 +60,7 @@ export type OrderDetailCardProps = {
   onRemoveLineItem: (
     itemId: string,
     itemIndex?: number,
-  ) => void;
+  ) => Promise<boolean> | void;
   onUpdateLineItem: (
     itemId: string,
     itemIndex: number | undefined,

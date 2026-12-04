@@ -81,8 +81,9 @@ This document defines financial behavior in the `Accounting` workspace (cashboxe
 ## Transaction Cancellation Rules
 - Active manual `deposit`, `withdraw`, and `transfer` transactions can be cancelled.
 - Order-linked finance transactions cannot be cancelled from Accounting:
-  - notes matching payment/refund order patterns (`Payment for order`, `Refund for order`, `Оплата замовлення`, etc.)
+  - notes matching payment/refund/return order patterns (`Payment for order`, `Refund for order`, `Return for sale`, `Serial return for sale`, `Full return for sale`, `Оплата замовлення`, etc.)
   - supplier-order payment notes (`Supplier order payment: ...`)
+  - Exception (internal-only): when a `Sale` payment, refund, or return creates an order-linked transaction and the subsequent `Sale` write fails (`409` / DB error), the backend calls internal `rollbackFinanceTransaction` (no public HTTP route) to reverse that transaction automatically.
 - Cancellation is available only until the end of the transaction's business day.
 - Business day is calculated in `Europe/Kiev` until company timezone settings exist.
 - After the transaction business day ends, the cancel button is hidden in the UI.

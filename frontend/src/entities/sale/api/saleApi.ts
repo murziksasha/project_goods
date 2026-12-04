@@ -409,7 +409,7 @@ export const updateSaleWorkspace = async (
 
 export const updateSaleFavorite = async (
   saleId: string,
-  payload: { isFavorite: boolean },
+  payload: { isFavorite: boolean; expectedUpdatedAt?: string },
 ) => {
   try {
     const response = await apiClient.patch<Sale>(
@@ -422,10 +422,14 @@ export const updateSaleFavorite = async (
   }
 };
 
-export const deleteSale = async (saleId: string) => {
+export const deleteSale = async (
+  saleId: string,
+  payload?: { expectedUpdatedAt?: string },
+) => {
   try {
     const response = await apiClient.delete<{ id: string; restoredProductId: string }>(
       `/sales/${saleId}`,
+      payload ? { data: payload } : undefined,
     );
     return response.data;
   } catch (error) {

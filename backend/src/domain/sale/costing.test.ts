@@ -642,7 +642,10 @@ describe('sale costing & snapshot domain logic', () => {
     await expect(
       updateSaleLineCosts(
         saleId,
-        { items: [{ lineItemId: 'li-missing', unitCost: 220 }] },
+        {
+          items: [{ lineItemId: 'li-missing', unitCost: 220 }],
+          expectedUpdatedAt: tSnap.toISOString(),
+        },
         managerWithoutFinance,
       ),
     ).rejects.toThrow(/finance\.view/i);
@@ -651,7 +654,11 @@ describe('sale costing & snapshot domain logic', () => {
     await expect(
       updateSaleLineCosts(
         saleId,
-        { items: [{ lineItemId: 'li-svc', unitCost: 50 }], reason: 'Service attempt' },
+        {
+          items: [{ lineItemId: 'li-svc', unitCost: 50 }],
+          reason: 'Service attempt',
+          expectedUpdatedAt: tSnap.toISOString(),
+        },
         managerWithFinance,
       ),
     ).rejects.toThrow(/service cost audit is currently disabled/i);
@@ -660,7 +667,11 @@ describe('sale costing & snapshot domain logic', () => {
     await expect(
       updateSaleLineCosts(
         saleId,
-        { items: [{ lineItemId: 'li-priced-prod', unitCost: 90 }], reason: 'Priced attempt' },
+        {
+          items: [{ lineItemId: 'li-priced-prod', unitCost: 90 }],
+          reason: 'Priced attempt',
+          expectedUpdatedAt: tSnap.toISOString(),
+        },
         managerWithFinance,
       ),
     ).rejects.toThrow(/does not require cost audit/i);
@@ -670,6 +681,7 @@ describe('sale costing & snapshot domain logic', () => {
       saleId,
       {
         items: [{ lineItemId: 'li-missing', unitCost: 0 }],
+        expectedUpdatedAt: tSnap.toISOString(),
       },
       managerWithFinance,
     );
@@ -715,7 +727,10 @@ describe('sale costing & snapshot domain logic', () => {
     await expect(
       updateSaleLineCosts(
         saleId,
-        { items: [{ lineItemId: 'li-missing', unitCost: 140 }] },
+        {
+          items: [{ lineItemId: 'li-missing', unitCost: 140 }],
+          expectedUpdatedAt: tSnap.toISOString(),
+        },
         managerWithFinance,
       ),
     ).rejects.toThrow(/reason is required/i);
@@ -731,6 +746,7 @@ describe('sale costing & snapshot domain logic', () => {
           },
         ],
         reason: 'Invoice received from supplier',
+        expectedUpdatedAt: tSnap.toISOString(),
       },
       managerWithFinance,
     );
@@ -970,7 +986,11 @@ describe('sale costing & snapshot domain logic', () => {
     await expect(
       updateSaleLineCosts(
         saleId,
-        { items: [{ lineItemId: 'svc-priced', fixedCost: 90 }], reason: 'Override' },
+        {
+          items: [{ lineItemId: 'svc-priced', fixedCost: 90 }],
+          reason: 'Override',
+          expectedUpdatedAt: tSnap.toISOString(),
+        },
         managerWithFinance,
       ),
     ).rejects.toThrow(/does not require cost audit/i);
@@ -993,6 +1013,7 @@ describe('sale costing & snapshot domain logic', () => {
             fixedCost: 80,
           },
         ],
+        expectedUpdatedAt: tSnap.toISOString(),
       },
       managerWithFinance,
     );
@@ -1020,6 +1041,7 @@ describe('sale costing & snapshot domain logic', () => {
         {
           items: [{ lineItemId: 'svc-uncosted', fixedCost: 100 }],
           reason: 'Later adjustment',
+          expectedUpdatedAt: tSnap.toISOString(),
         },
         managerWithFinance,
       ),

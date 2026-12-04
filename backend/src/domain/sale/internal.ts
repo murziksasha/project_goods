@@ -279,13 +279,14 @@ export const assertWorkspaceState = (
     serialNumbers?: string[];
   }>,
   discount?: { mode?: string; value?: number } | null,
+  options?: { allowPaidExceedTotal?: boolean },
 ) => {
   if (!Number.isFinite(paidAmount) || paidAmount < 0) {
     throw new HttpError(400, 'Paid amount cannot be negative.');
   }
 
   const total = calculateTotalAfterDiscount(lineItems, discount);
-  if (paidAmount > total) {
+  if (!options?.allowPaidExceedTotal && paidAmount > total) {
     throw new HttpError(400, 'Paid amount cannot exceed order total.');
   }
 

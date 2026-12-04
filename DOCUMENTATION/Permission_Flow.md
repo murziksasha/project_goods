@@ -180,7 +180,8 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 | --- | --- |
 | Orders: accept client payment to cashbox | `finance.orders.pay` (for repair orders) or `finance.sales.pay` (for sales). Authorized cashbox from `allowedCashboxIds` required for non-owners. |
 | Orders: refund client payment | `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
-| Sales return flows that create finance withdraw transaction | `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
+| `PATCH /sales/:saleId/return-line-item-serials` | `sales.manage` + `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
+| Sales return flows that create finance withdraw transaction (`return`, `return-line-item`, `return-line-item-serials`) | `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
 | Supplier-order fallback `POST /supplier-orders/:supplierOrderId/issue-without-payment` | `finance.supplierOrders.issueWithoutPayment`. |
 
 ### Allowed Cashboxes Authorization
@@ -204,8 +205,9 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 ### Sales / Orders
 | Endpoint | Required access |
 | --- | --- |
-| `PATCH /sales/:saleId/favorite` for repair orders | `orders.manage`. |
-| `PATCH /sales/:saleId/favorite` for product sales | `sales.manage`. |
+| `PATCH /sales/:saleId/favorite` for repair orders | `orders.manage` (requires `expectedUpdatedAt`). |
+| `PATCH /sales/:saleId/favorite` for product sales | `sales.manage` (requires `expectedUpdatedAt`). |
+| `DELETE /sales/:saleId` | `orders.manage` / `sales.manage` (requires `{ expectedUpdatedAt }` in body). |
 
 ### Settings
 | Endpoint | Required access |

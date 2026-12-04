@@ -303,9 +303,13 @@ describe('payment concurrency', () => {
 
   beforeEach(() => {
     vi.spyOn(financeService, 'createFinanceTransaction').mockResolvedValue({
+      id: '507f1f77bcf86cd799439088',
       toCashbox: { name: 'Main' },
       fromCashbox: { name: 'Main' },
     } as never);
+    vi.spyOn(financeService, 'rollbackFinanceTransaction').mockResolvedValue(
+      undefined as never,
+    );
   });
 
   it('rejects a payment from a stale window before booking money', async () => {

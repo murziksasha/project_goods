@@ -458,6 +458,7 @@ export const OrderCostAuditModal: React.FC<OrderCostAuditModalProps> = ({
         payload: {
           items,
           reason: reasonText || undefined,
+          expectedUpdatedAt: sale.updatedAt,
         },
       });
       onSuccess?.(t('orders.costAudit.messages.saved'));

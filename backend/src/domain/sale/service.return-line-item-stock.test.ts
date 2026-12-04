@@ -75,9 +75,13 @@ const installSpies = () => {
     }) as never,
   );
   vi.spyOn(financeService, 'createFinanceTransaction').mockResolvedValue({
+    id: '507f1f77bcf86cd799439088',
     toCashbox: { name: 'Основная' },
     fromCashbox: { name: 'Основная' },
   } as never);
+  vi.spyOn(financeService, 'rollbackFinanceTransaction').mockResolvedValue(
+    undefined as never,
+  );
 };
 
 beforeEach(() => {
@@ -95,6 +99,7 @@ describe('returnSaleLineItemToStock', () => {
       lineItemId: lineItem.id,
       warehouse: 'Service center',
       author: 'QA',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
@@ -115,6 +120,7 @@ describe('returnSaleLineItemToStock', () => {
       lineItemId: lineItem.id,
       warehouse: 'Service center',
       author: 'QA',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(Sale.findOneAndUpdate).toHaveBeenCalled();
@@ -154,6 +160,7 @@ describe('returnSaleLineItemToStock', () => {
       name: 'QA Manager',
       role: 'manager',
       permissions: [],
+      allowedCashboxIds: ['507f1f77bcf86cd799439099'],
     };
 
     const result = await returnSaleLineItemToStock(
@@ -224,6 +231,7 @@ describe('returnSale', () => {
       refundAmount: '5000',
       warehouse: 'Service center',
       author: 'Tester',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(result.status).toBe('returned');
@@ -264,6 +272,7 @@ describe('returnSale', () => {
       refundAmount: '350',
       warehouse: 'Service center',
       author: 'Tester',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(result.status).toBe('returned');
@@ -295,6 +304,7 @@ describe('returnSale', () => {
       refundAmount: '350',
       warehouse: 'Service center',
       author: 'Tester',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(result.status).toBe('returned');
@@ -306,21 +316,68 @@ describe('returnSale', () => {
     );
   });
 
-  it('rejects partial refund on full sale return', async () => {
+  it('accepts arbitrary refund strictly between goods-only and paidAmount', async () => {
     currentSale = withFormatSaleFields({
       ...buildSale('sale'),
       paidAmount: 5000,
-      lineItems: [lineItem],
+      lineItems: [
+        lineItem, // price 350
+        {
+          id: 'li-service',
+          kind: 'service',
+          name: 'Consultation',
+          price: 4650,
+          quantity: 1,
+        },
+      ],
+      updatedAt: T2,
     });
 
-    await expect(
-      returnSale('507f1f77bcf86cd799439012', {
-        cashboxId: '507f1f77bcf86cd799439099',
-        refundAmount: '4300',
-        warehouse: 'Service center',
-        author: 'Tester',
+    const result = await returnSale('507f1f77bcf86cd799439012', {
+      cashboxId: '507f1f77bcf86cd799439099',
+      refundAmount: '4300',
+      warehouse: 'Service center',
+      author: 'Tester',
+      expectedUpdatedAt: T2.toISOString(),
+    });
+
+    expect(result.status).toBe('returned');
+    expect(result.paidAmount).toBe(700);
+    expect(result.lineItems).toHaveLength(1);
+    expect(result.lineItems[0]?.kind).toBe('service');
+    expect(financeService.createFinanceTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        note: 'Return for sale r000001',
+        amount: '4300',
       }),
-    ).rejects.toThrow('Refund amount is not valid for this return.');
+    );
+    expect(financeService.rollbackFinanceTransaction).not.toHaveBeenCalled();
+  });
+
+  it('accepts arbitrary partial refund when returning a sale with only goods', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+
+    const result = await returnSale('507f1f77bcf86cd799439012', {
+      cashboxId: '507f1f77bcf86cd799439099',
+      refundAmount: '200',
+      warehouse: 'Service center',
+      author: 'Tester',
+      expectedUpdatedAt: T2.toISOString(),
+    });
+
+    expect(result.status).toBe('returned');
+    expect(result.paidAmount).toBe(150);
+    expect(financeService.createFinanceTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        note: 'Return for sale r000001',
+        amount: '200',
+      }),
+    );
   });
 
   it('rejects refund amount exceeding paidAmount', async () => {
@@ -328,6 +385,7 @@ describe('returnSale', () => {
       ...buildSale('sale'),
       paidAmount: 5000,
       lineItems: [lineItem],
+      updatedAt: T2,
     });
 
     await expect(
@@ -336,6 +394,7 @@ describe('returnSale', () => {
         refundAmount: '6000',
         warehouse: 'Service center',
         author: 'Tester',
+        expectedUpdatedAt: T2.toISOString(),
       }),
     ).rejects.toThrow('Refund amount is not valid for this return.');
   });
@@ -463,5 +522,291 @@ describe('returnSaleLineItem & returnSaleLineItemBySerials version check', () =>
     expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
     expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
     expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing expectedUpdatedAt with 400 across all return handlers before touching stock or cashbox', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+
+    await expect(
+      returnSaleLineItem('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'expectedUpdatedAt is required.' });
+
+    await expect(
+      returnSaleLineItemBySerials('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'expectedUpdatedAt is required.' });
+
+    await expect(
+      returnSaleLineItemToStock('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        warehouse: 'Service center',
+        author: 'Tester',
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'expectedUpdatedAt is required.' });
+
+    await expect(
+      returnSale('507f1f77bcf86cd799439012', {
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'expectedUpdatedAt is required.' });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+  });
+
+  it('supports arbitrary serial return capped by discounted selection share and paidAmount', async () => {
+    const twoSerialItem = {
+      ...lineItem,
+      price: 500,
+      quantity: 2,
+      serialNumbers: ['S000001', 'S000002'],
+    };
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 800,
+      lineItems: [twoSerialItem],
+      discount: { mode: 'percent', value: 20 },
+      updatedAt: T2,
+    });
+
+    // Discounted total = 800; 1/2 selection cap = 400; 250 is allowed
+    const result = await returnSaleLineItemBySerials(
+      '507f1f77bcf86cd799439012',
+      {
+        lineItemId: twoSerialItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '250',
+        warehouse: 'Service center',
+        author: 'Cashier',
+        expectedUpdatedAt: T2.toISOString(),
+      },
+    );
+
+    expect(result.status).toBe('issued');
+    expect(result.paidAmount).toBe(550);
+    expect(result.lineItems[0]?.quantity).toBe(1);
+    expect(result.lineItems[0]?.serialNumbers).toEqual(['S000002']);
+    expect(financeService.createFinanceTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: '250',
+        note: 'Serial return for sale r000001: Wireless Mouse',
+      }),
+    );
+    expect(financeService.rollbackFinanceTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects serial return exceeding discounted selection share or paidAmount before warehouse/cashbox', async () => {
+    const twoSerialItem = {
+      ...lineItem,
+      price: 500,
+      quantity: 2,
+      serialNumbers: ['S000001', 'S000002'],
+    };
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 800,
+      lineItems: [twoSerialItem],
+      discount: { mode: 'percent', value: 20 },
+      updatedAt: T2,
+    });
+
+    // 1/2 discounted share = 400 -> 450 must fail
+    await expect(
+      returnSaleLineItemBySerials('507f1f77bcf86cd799439012', {
+        lineItemId: twoSerialItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '450',
+        warehouse: 'Service center',
+        author: 'Cashier',
+        expectedUpdatedAt: T2.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'Refund amount cannot exceed selected serials total or paid amount.',
+    });
+
+    // Capped further by paidAmount=300
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 300,
+      lineItems: [twoSerialItem],
+      discount: { mode: 'percent', value: 20 },
+      updatedAt: T2,
+    });
+    await expect(
+      returnSaleLineItemBySerials('507f1f77bcf86cd799439012', {
+        lineItemId: twoSerialItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Cashier',
+        expectedUpdatedAt: T2.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'Refund amount cannot exceed selected serials total or paid amount.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+  });
+
+  it('auto-marks issued sale returned with transitions and issuedBy when last serial item brings paidAmount to 0', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+    const actor = {
+      _id: '507f1f77bcf86cd799439077',
+      name: 'QA Manager',
+      role: 'manager',
+      permissions: [],
+      allowedCashboxIds: ['507f1f77bcf86cd799439099'],
+    };
+
+    const result = await returnSaleLineItemBySerials(
+      '507f1f77bcf86cd799439012',
+      {
+        lineItemId: lineItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'QA Manager',
+        expectedUpdatedAt: T2.toISOString(),
+      },
+      actor as never,
+    );
+
+    expect(result.status).toBe('returned');
+    expect(result.paidAmount).toBe(0);
+    expect(result.issuedBy).toEqual({
+      id: '507f1f77bcf86cd799439077',
+      name: 'QA Manager',
+      role: 'manager',
+    });
+    const updateCall = vi.mocked(Sale.findOneAndUpdate).mock.calls[0];
+    const rawUpdate = updateCall?.[1] as {
+      $set?: Record<string, unknown>;
+      $push?: Record<string, { $each?: Array<Record<string, unknown>> }>;
+    };
+    expect(rawUpdate.$set).toMatchObject({
+      status: 'returned',
+      issuedBy: '507f1f77bcf86cd799439077',
+      issuedBySnapshot: { name: 'QA Manager', role: 'manager' },
+      lineItems: [],
+      statusTransitions: [
+        expect.objectContaining({
+          fromStatus: 'issued',
+          toStatus: 'returned',
+          changedById: '507f1f77bcf86cd799439077',
+        }),
+      ],
+    });
+    expect(rawUpdate.$push?.timeline?.$each?.[0]?.message).toContain(
+      'status changed to "returned"',
+    );
+  });
+
+  it('rolls back finance transaction and stock when returnSaleLineItemBySerials or returnSale fails on Sale write', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+    vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue(leanResult(null) as never);
+    vi.spyOn(Sale, 'exists').mockResolvedValue({
+      _id: '507f1f77bcf86cd799439012',
+    } as never);
+
+    await expect(
+      returnSaleLineItemBySerials('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        serialNumbers: ['S000001'],
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T2.toISOString(),
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledTimes(1);
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
+      lineItem.productId,
+      {
+        $inc: { quantity: -1 },
+        $set: { purchasePlace: 'Service center' },
+      },
+    );
+
+    vi.clearAllMocks();
+    installSpies();
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+    vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue({
+      lean: vi.fn().mockRejectedValue(new Error('Sale write aborted')),
+    } as never);
+
+    await expect(
+      returnSale('507f1f77bcf86cd799439012', {
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '200',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T2.toISOString(),
+      }),
+    ).rejects.toThrow('Sale write aborted');
+
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledTimes(1);
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
+      lineItem.productId,
+      {
+        $inc: { quantity: -1 },
+        $set: { purchasePlace: 'Service center' },
+      },
+    );
   });
 });

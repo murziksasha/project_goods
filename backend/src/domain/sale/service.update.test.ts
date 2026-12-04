@@ -7,7 +7,7 @@ import { Client } from '../client/model';
 import { Employee } from '../employee/model';
 import { Product } from '../product/model';
 import { Sale } from './model';
-import { updateSale } from './service';
+import { deleteSale, updateSale } from './service';
 import { leanResult, leanSelectResult, withFormatSaleFields, flattenSaleUpdate } from './test-helpers';
 
 const saleId = '507f1f77bcf86cd799439012';
@@ -132,6 +132,8 @@ const installSpies = () => {
       ) as never;
     },
   );
+  vi.spyOn(Sale, 'findOneAndDelete').mockResolvedValue(currentSale as never);
+  vi.spyOn(Sale, 'exists').mockResolvedValue({ _id: saleId } as never);
   vi.spyOn(Client, 'findById').mockReturnValue(leanResult(client) as never);
   vi.spyOn(Employee, 'findById').mockReturnValue(leanResult(null) as never);
   vi.spyOn(Product, 'findById').mockReturnValue(leanResult(null) as never);
@@ -207,6 +209,7 @@ describe('updateSale without finance.view', () => {
         discount: { mode: 'amount', value: 0 },
         deviceName: 'System Block',
         serialNumber: '',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       },
       masterWithoutFinance as never,
     );
@@ -217,5 +220,136 @@ describe('updateSale without finance.view', () => {
     expect(saved.costSnapshot).toEqual(capturedCostSnapshot);
     expect(saved.auditedCost).toEqual(capturedAuditedCost);
     expect(saved.costAuditLog).toEqual(capturedCostAuditLog);
+  });
+
+  it('rejects updateSale without expectedUpdatedAt with 400 before touching stock or DB', async () => {
+    await expect(
+      updateSale(
+        saleId,
+        {
+          saleDate: '2026-05-31T10:00:00.000Z',
+          clientId,
+          productId: '',
+          quantity: 1,
+          salePrice: 500,
+          note: '',
+          userNote: '',
+          managerId: '',
+          masterId: '',
+          issuedById: '',
+          kind: 'repair',
+          status: 'new',
+          paidAmount: 0,
+          timeline: [],
+          paymentHistory: [],
+          lineItems: [],
+          discount: { mode: 'amount', value: 0 },
+          deviceName: 'System Block',
+          serialNumber: '',
+        },
+        masterWithoutFinance as never,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteSale version checks', () => {
+  it('rejects deleteSale without expectedUpdatedAt with 400 before touching stock or deleting', async () => {
+    await expect(deleteSale(saleId)).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndDelete).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale deleteSale with 409 before touching stock', async () => {
+    await expect(
+      deleteSale(saleId, {
+        expectedUpdatedAt: '2026-05-23T09:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Sale was modified by another user. Reload and try again.',
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndDelete).not.toHaveBeenCalled();
+  });
+
+  it('rolls back restored stock and throws 409 if findOneAndDelete misses due to concurrent edit', async () => {
+    currentSale = withFormatSaleFields({
+      ...currentSale,
+      kind: 'sale',
+      status: 'issued',
+      lineItems: [
+        {
+          id: 'li-prod',
+          kind: 'product',
+          productId: '507f1f77bcf86cd799439055',
+          name: 'Mouse',
+          price: 100,
+          quantity: 2,
+          warrantyPeriod: 0,
+          serialNumbers: [],
+        },
+      ],
+    });
+    vi.spyOn(Product, 'findById').mockReturnValue(
+      leanResult({
+        _id: '507f1f77bcf86cd799439055',
+        quantity: 5,
+        reservedQuantity: 0,
+      }) as never,
+    );
+    vi.spyOn(Product, 'findByIdAndUpdate').mockReturnValue(
+      leanResult({
+        _id: '507f1f77bcf86cd799439055',
+        quantity: 7,
+        reservedQuantity: 0,
+      }) as never,
+    );
+    vi.spyOn(Sale, 'findOneAndDelete').mockResolvedValue(null as never);
+
+    await expect(
+      deleteSale(saleId, {
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Sale was modified by another user. Reload and try again.',
+    });
+
+    expect(Product.findByIdAndUpdate).toHaveBeenNthCalledWith(
+      1,
+      '507f1f77bcf86cd799439055',
+      { $inc: { quantity: 2 } },
+      expect.any(Object),
+    );
+    expect(Product.findByIdAndUpdate).toHaveBeenNthCalledWith(
+      2,
+      '507f1f77bcf86cd799439055',
+      { $inc: { quantity: -2 } },
+      expect.any(Object),
+    );
+  });
+
+  it('deletes sale when expectedUpdatedAt matches', async () => {
+    const result = await deleteSale(saleId, {
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+    });
+
+    expect(result).toEqual({ id: saleId, restoredProductId: '' });
+    expect(Sale.findOneAndDelete).toHaveBeenCalledWith(
+      { _id: saleId, updatedAt: currentSale.updatedAt },
+      { session: undefined },
+    );
   });
 });

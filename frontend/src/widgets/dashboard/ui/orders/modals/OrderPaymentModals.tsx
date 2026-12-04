@@ -22,6 +22,7 @@ import { Modal } from '../../../../../shared/ui/Modal';
 import { Button } from '../../../../../shared/ui/Button';
 import {
   getProductLinesMissingWarehouseSerials,
+  getSerialSelectionMaxRefund,
   isOrderEditableStatus,
   normalizeOrderStatus,
 } from '../workspace/orders-workspace-shared';
@@ -571,23 +572,8 @@ export const ReturnSaleModal: React.FC<ReturnSaleModalProps> = ({
   const productTotal = getLineItemsTotal(productItems);
   const goodsOnlyAmount = Math.max(0, Math.min(productTotal, paidAmount));
   const numericAmount = parseDecimal(amount);
-  const isGoodsOnly = Math.abs(numericAmount - goodsOnlyAmount) < 0.005;
-  const isFullAmount = Math.abs(numericAmount - paidAmount) < 0.005;
   const hasDifferentGoodsOnlyAmount =
     Math.abs(paidAmount - goodsOnlyAmount) >= 0.005;
-
-  const toggleAmountLabel =
-    hasDifferentGoodsOnlyAmount && isFullAmount
-      ? t('orders.payment.goodsOnly')
-      : t('orders.payment.fullAmount');
-
-  const handleToggleAmount = () => {
-    if (hasDifferentGoodsOnlyAmount && isFullAmount) {
-      onAmountChange(String(goodsOnlyAmount));
-    } else {
-      onAmountChange(String(paidAmount));
-    }
-  };
 
   const suggestedCashboxName =
     cashboxes.find((cashbox) => cashbox.id === selectedCashboxId)
@@ -599,8 +585,7 @@ export const ReturnSaleModal: React.FC<ReturnSaleModalProps> = ({
     !warehouse.trim() ||
     !Number.isFinite(numericAmount) ||
     numericAmount <= 0 ||
-    numericAmount > paidAmount ||
-    (!isGoodsOnly && !isFullAmount);
+    numericAmount > paidAmount;
 
   return (
     <Modal
@@ -660,14 +645,26 @@ export const ReturnSaleModal: React.FC<ReturnSaleModalProps> = ({
             <dd>{formatCurrency(paidAmount)}</dd>
           </div>
         </dl>
-        <button
-          type="button"
-          className="payment-cash-badge payment-cash-button"
-          onClick={handleToggleAmount}
-          disabled={isLoading || isSaving}
-        >
-          {toggleAmountLabel}
-        </button>
+        <span className="return-sale-presets">
+          {hasDifferentGoodsOnlyAmount ? (
+            <button
+              type="button"
+              className="payment-cash-badge payment-cash-button"
+              onClick={() => onAmountChange(String(goodsOnlyAmount))}
+              disabled={isLoading || isSaving}
+            >
+              {t('orders.payment.goodsOnly')}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="payment-cash-badge payment-cash-button"
+            onClick={() => onAmountChange(String(paidAmount))}
+            disabled={isLoading || isSaving}
+          >
+            {t('orders.payment.fullAmount')}
+          </button>
+        </span>
       </div>
 
       <div className="payment-modal-form return-sale-form">
@@ -707,11 +704,243 @@ export const ReturnSaleModal: React.FC<ReturnSaleModalProps> = ({
           <span>{t('orders.payment.refundAmount')}</span>
           <input
             type="text"
-            readOnly
-            aria-readonly="true"
+            inputMode="decimal"
             value={amount}
+            onChange={(event) => onAmountChange(event.target.value)}
             disabled={isLoading || isSaving}
           />
+        </label>
+      </div>
+    </Modal>
+  );
+};
+
+export interface ReturnSerialLineModalProps {
+  sale: Sale;
+  item: OrderLineItem;
+  lineItems: OrderLineItem[];
+  cashboxes: Cashbox[];
+  selectedCashboxId: string;
+  selectedSerials: string[];
+  amount: string;
+  warehouse: string;
+  warehouses?: WarehouseItem[];
+  paidAmount: number;
+  isLoading: boolean;
+  isSaving: boolean;
+  onToggleSerial: (serial: string) => void;
+  onCashboxChange: (cashboxId: string) => void;
+  onAmountChange: (amount: string) => void;
+  onWarehouseChange: (warehouse: string) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}
+
+export const ReturnSerialLineModal: React.FC<ReturnSerialLineModalProps> = ({
+  sale,
+  item,
+  lineItems,
+  cashboxes,
+  selectedCashboxId,
+  selectedSerials,
+  amount,
+  warehouse,
+  warehouses,
+  paidAmount,
+  isLoading,
+  isSaving,
+  onToggleSerial,
+  onCashboxChange,
+  onAmountChange,
+  onWarehouseChange,
+  onClose,
+  onSubmit,
+}) => {
+  const { t } = useTranslation();
+  const warehouseOptions = useMemo(
+    () =>
+      getReturnWarehouseOptions(
+        warehouses,
+        warehouse,
+        t('orders.columns.serviceCenter'),
+      ),
+    [warehouses, warehouse, t],
+  );
+  const boundSerials = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (item.serialNumbers ?? [])
+            .map((serial) => String(serial ?? '').trim().toUpperCase())
+            .filter(Boolean),
+        ),
+      ),
+    [item.serialNumbers],
+  );
+  const selectedSet = useMemo(
+    () =>
+      new Set(
+        selectedSerials.map((serial) => String(serial ?? '').trim().toUpperCase()),
+      ),
+    [selectedSerials],
+  );
+  const selectedCount = boundSerials.filter((serial) =>
+    selectedSet.has(serial),
+  ).length;
+  const maxRefundForSelection = getSerialSelectionMaxRefund(
+    sale,
+    { ...item, warrantyPeriod: item.warrantyPeriod ?? 0 },
+    lineItems.map((line) => ({
+      ...line,
+      warrantyPeriod: line.warrantyPeriod ?? 0,
+    })),
+    selectedCount,
+    paidAmount,
+  );
+  const numericAmount = parseDecimal(amount);
+  const suggestedCashboxName =
+    cashboxes.find((cashbox) => cashbox.id === selectedCashboxId)
+      ?.name ?? t('orders.payment.cashbox');
+  const isSubmitDisabled =
+    isLoading ||
+    isSaving ||
+    selectedCount === 0 ||
+    !selectedCashboxId ||
+    !warehouse.trim() ||
+    !Number.isFinite(numericAmount) ||
+    numericAmount <= 0 ||
+    numericAmount > maxRefundForSelection;
+
+  return (
+    <Modal
+      isOpen
+      title={t('orders.payment.returnSerialLineTitle')}
+      onClose={onClose}
+      closeLabel={t('orders.payment.closeReturn')}
+      shellClassName="payment-modal modal-dialog"
+      bodyClassName="payment-modal-body"
+      closeOnBackdrop={!isSaving}
+      closeOnEscape={!isSaving}
+      footer={
+        <footer className="payment-modal-footer">
+          <p className="muted-copy">
+            {t('orders.payment.suggestedCashbox', {
+              name: suggestedCashboxName,
+            })}
+          </p>
+          <div className="payment-modal-actions">
+            <Button variant="secondary" onClick={onClose} disabled={isSaving}>
+              {t('orders.payment.cancel')}
+            </Button>
+            <button
+              type="button"
+              className="payment-issue-secondary-button"
+              onClick={onSubmit}
+              disabled={isSubmitDisabled}
+            >
+              {isSaving
+                ? t('orders.payment.saving')
+                : t('orders.payment.returnProduct')}
+            </button>
+          </div>
+        </footer>
+      }
+    >
+      <div className="payment-modal-summary">
+        <dl>
+          <div>
+            <dt>{t('orders.payment.order')}</dt>
+            <dd>{sale.recordNumber ?? 'r------'}</dd>
+          </div>
+          <div>
+            <dt>{t('orders.payment.product')}</dt>
+            <dd>{item.name}</dd>
+          </div>
+          <div>
+            <dt>{t('orders.payment.paid')}</dt>
+            <dd>{formatCurrency(paidAmount)}</dd>
+          </div>
+        </dl>
+        <button
+          type="button"
+          className="payment-cash-badge payment-cash-button"
+          onClick={() => onAmountChange(String(maxRefundForSelection))}
+          disabled={isLoading || isSaving || selectedCount === 0}
+        >
+          {t('orders.payment.selectionMaxButton')}
+        </button>
+      </div>
+
+      <div className="payment-modal-form return-sale-form">
+        <div className="field return-serials-field">
+          <span>* {t('orders.payment.serialNumbers')}</span>
+          <div className="return-serial-checkbox-list">
+            {boundSerials.map((serial) => {
+              const isChecked = selectedSet.has(serial);
+              return (
+                <label key={serial} className="return-serial-checkbox-item">
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    disabled={
+                      isLoading ||
+                      isSaving ||
+                      (isChecked && selectedCount <= 1)
+                    }
+                    onChange={() => onToggleSerial(serial)}
+                  />
+                  <span>{serial}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        <label className="field return-sale-warehouse-field">
+          <span>{t('orders.payment.receiveToWarehouse')}</span>
+          <select
+            value={warehouse}
+            onChange={(event) => onWarehouseChange(event.target.value)}
+            disabled={isLoading || isSaving}
+          >
+            {warehouseOptions.map((option) => (
+              <option key={option.id} value={option.name}>
+                {option.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{t('orders.payment.refundFromCashbox')}</span>
+          <select
+            value={selectedCashboxId}
+            onChange={(event) => onCashboxChange(event.target.value)}
+            disabled={isLoading || isSaving || cashboxes.length === 0}
+          >
+            {cashboxes.length === 0 ? (
+              <option value="">{t('orders.modals.noCashboxesAvailable')}</option>
+            ) : (
+              cashboxes.map((cashbox) => (
+                <option key={cashbox.id} value={cashbox.id}>
+                  {cashbox.name}
+                </option>
+              ))
+            )}
+          </select>
+        </label>
+        <label className="field">
+          <span>{t('orders.payment.refundAmount')}</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={amount}
+            onChange={(event) => onAmountChange(event.target.value)}
+            disabled={isLoading || isSaving}
+          />
+          <small className="return-serial-max-hint">
+            {t('orders.payment.selectionMaxHint', {
+              amount: formatCurrency(maxRefundForSelection),
+            })}
+          </small>
         </label>
       </div>
     </Modal>

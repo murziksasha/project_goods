@@ -136,6 +136,8 @@ export type SaleLineCostUpdateItem = {
 export type SaleLineCostsPayload = {
   items: SaleLineCostUpdateItem[];
   reason?: string;
+  /** Version the user saw; the server rejects the update with 409 if the order changed. */
+  expectedUpdatedAt?: string;
 };
 
 export type SeedResponse = {

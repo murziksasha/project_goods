@@ -46,6 +46,7 @@ const {
   acceptSalePaymentMock,
   refundSalePaymentMock,
   returnSaleLineItemToStockMock,
+  returnSaleLineItemBySerialsMock,
   returnSaleMock,
   updateSaleFavoriteMock,
   updateSaleWorkspaceMock,
@@ -70,6 +71,7 @@ const {
   acceptSalePaymentMock: vi.fn(),
   refundSalePaymentMock: vi.fn(),
   returnSaleLineItemToStockMock: vi.fn(),
+  returnSaleLineItemBySerialsMock: vi.fn(),
   returnSaleMock: vi.fn(),
   updateSaleFavoriteMock: vi.fn(),
   updateSaleWorkspaceMock: vi.fn(),
@@ -95,6 +97,7 @@ vi.mock(
       acceptSalePayment: acceptSalePaymentMock,
       refundSalePayment: refundSalePaymentMock,
       returnSaleLineItemToStock: returnSaleLineItemToStockMock,
+      returnSaleLineItemBySerials: returnSaleLineItemBySerialsMock,
       returnSale: returnSaleMock,
       updateSaleFavorite: updateSaleFavoriteMock,
       updateSaleWorkspace: updateSaleWorkspaceMock,
@@ -182,6 +185,9 @@ const restoreApiMocks = () => {
   vi.spyOn(saleApi, 'returnSaleLineItemToStock').mockImplementation(
     returnSaleLineItemToStockMock,
   );
+  vi.spyOn(saleApi, 'returnSaleLineItemBySerials').mockImplementation(
+    returnSaleLineItemBySerialsMock,
+  );
   vi.spyOn(saleApi, 'returnSale').mockImplementation(returnSaleMock);
   vi.spyOn(saleApi, 'updateSaleFavorite').mockImplementation(
     updateSaleFavoriteMock,
@@ -209,6 +215,7 @@ beforeEach(() => {
   acceptSalePaymentMock.mockReset();
   refundSalePaymentMock.mockReset();
   returnSaleLineItemToStockMock.mockReset();
+  returnSaleLineItemBySerialsMock.mockReset();
   returnSaleMock.mockReset();
   updateSaleFavoriteMock.mockReset();
   updateSaleWorkspaceMock.mockReset();
@@ -1825,6 +1832,7 @@ describe('OrdersWorkspace', () => {
 
     expect(updateSaleFavoriteMock).toHaveBeenCalledWith('sale-1', {
       isFavorite: true,
+      expectedUpdatedAt: sale.updatedAt,
     });
     expect(onSaleUpdate).toHaveBeenCalledWith({
       ...sale,
@@ -3778,5 +3786,448 @@ describe('OrdersWorkspace', () => {
     expect(
       screen.queryByRole('heading', { name: 'Return sale' }),
     ).not.toBeInTheDocument();
+  });
+
+  it('opens ReturnSerialLineModal for issued paid serialized sale and submits partial refund by serials with expectedUpdatedAt', async () => {
+    const onSuccess = vi.fn();
+    const onSaleUpdate = vi.fn();
+    getCashboxesMock.mockResolvedValue([cashbox]);
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-serial-return-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 800,
+      salePrice: 800,
+      discount: { mode: 'percent', value: 20 },
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-ser-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'NVMe Drive',
+          price: 500,
+          quantity: 2,
+          warrantyPeriod: 12,
+          serialNumbers: ['S000010', 'S000011'],
+        },
+      ],
+    };
+    const updatedSale: Sale = {
+      ...issuedSale,
+      paidAmount: 550,
+      lineItems: [
+        {
+          ...issuedSale.lineItems![0],
+          quantity: 1,
+          serialNumbers: ['S000011'],
+        },
+      ],
+      updatedAt: '2026-01-01T00:02:00.000Z',
+    };
+    returnSaleLineItemBySerialsMock.mockResolvedValueOnce(updatedSale);
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: [
+          'orders.view',
+          'orders.manage',
+          'sales.manage',
+          'finance.transactions.withdraw',
+        ],
+      },
+      onSaleUpdate,
+      onSuccess,
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Return' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByRole('heading', { name: 'Return serialized product' }),
+    ).toBeInTheDocument();
+
+    const checkboxes = within(dialog).getAllByRole('checkbox');
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).toBeChecked();
+
+    // Uncheck second serial -> 1/2 discounted share = 400; edit custom refund 250
+    fireEvent.click(checkboxes[1]!);
+    const amountInput = within(dialog).getByLabelText(/Refund amount/i);
+    fireEvent.change(amountInput, { target: { value: '250' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Return product' }));
+
+    await waitFor(() => {
+      expect(returnSaleLineItemBySerialsMock).toHaveBeenCalledWith(
+        'sale-serial-return-1',
+        expect.objectContaining({
+          lineItemId: 'li-ser-1',
+          serialNumbers: ['S000010'],
+          cashboxId: cashbox.id,
+          refundAmount: '250',
+          expectedUpdatedAt: issuedSale.updatedAt,
+        }),
+      );
+    });
+    expect(returnSaleLineItemToStockMock).not.toHaveBeenCalled();
+    expect(onSaleUpdate).toHaveBeenCalledWith(updatedSale);
+    expect(onSuccess).toHaveBeenCalledWith('Product returned to stock.');
+    expect(
+      screen.queryByRole('heading', { name: 'Return serialized product' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('reloads card, shows conflict error, and closes ReturnSerialLineModal on 409', async () => {
+    const onError = vi.fn();
+    const onSaleUpdate = vi.fn();
+    getCashboxesMock.mockResolvedValue([cashbox]);
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-serial-conflict-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 350,
+      salePrice: 350,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-1',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'Wireless Mouse',
+          price: 350,
+          quantity: 1,
+          warrantyPeriod: 0,
+          serialNumbers: ['S000001'],
+        },
+      ],
+    };
+    const freshSale: Sale = {
+      ...issuedSale,
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    returnSaleLineItemBySerialsMock.mockRejectedValueOnce(
+      new Error('Sale was modified by another user. Reload and try again.'),
+    );
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: [
+          'orders.view',
+          'orders.manage',
+          'sales.manage',
+          'finance.transactions.withdraw',
+        ],
+      },
+      onSaleUpdate,
+      onError,
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Return' }));
+    expect(
+      await screen.findByRole('heading', { name: 'Return serialized product' }),
+    ).toBeInTheDocument();
+
+    getSaleByIdMock.mockResolvedValue(freshSale);
+    fireEvent.click(screen.getByRole('button', { name: 'Return product' }));
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+      );
+    });
+    expect(getSaleByIdMock).toHaveBeenCalledWith('sale-serial-conflict-1');
+    expect(onSaleUpdate).toHaveBeenCalledWith(freshSale);
+    expect(
+      screen.queryByRole('heading', { name: 'Return serialized product' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('submits arbitrary refund amount in ReturnSaleModal without blocking between goods-only and full amount', async () => {
+    const onSuccess = vi.fn();
+    const onSaleUpdate = vi.fn();
+    getCashboxesMock.mockResolvedValue([cashbox]);
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-arbitrary-return-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 5000,
+      salePrice: 5000,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-prod',
+          kind: 'product',
+          productId: 'product-1',
+          name: 'SSD 1TB',
+          price: 4300,
+          quantity: 1,
+          warrantyPeriod: 12,
+          serialNumbers: ['S000100'],
+        },
+        {
+          id: 'li-svc',
+          kind: 'service',
+          name: 'Setup',
+          price: 700,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+      ],
+    };
+    const returnedSale: Sale = {
+      ...issuedSale,
+      status: 'returned',
+      paidAmount: 2500,
+      lineItems: [issuedSale.lineItems![1]],
+      updatedAt: '2026-01-01T00:02:00.000Z',
+    };
+    returnSaleMock.mockResolvedValueOnce(returnedSale);
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: [
+          'orders.view',
+          'sales.manage',
+          'finance.transactions.withdraw',
+        ],
+      },
+      onSaleUpdate,
+      onSuccess,
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Issued' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Returned' }));
+    const dialog = await screen.findByRole('dialog');
+    const refundInput = within(dialog).getByLabelText('Refund amount');
+    fireEvent.change(refundInput, { target: { value: '2500' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Return sale' }));
+
+    await waitFor(() => {
+      expect(returnSaleMock).toHaveBeenCalledWith(
+        'sale-arbitrary-return-1',
+        expect.objectContaining({
+          cashboxId: cashbox.id,
+          refundAmount: '2500',
+          expectedUpdatedAt: issuedSale.updatedAt,
+        }),
+      );
+    });
+    expect(updateSaleWorkspaceMock).not.toHaveBeenCalled();
+    expect(onSaleUpdate).toHaveBeenCalledWith(returnedSale);
+  });
+
+  it('keeps RefundModal open with preserved amount and retries with fresh expectedUpdatedAt after 409', async () => {
+    const onError = vi.fn();
+    const onSuccess = vi.fn();
+    const onSaleUpdate = vi.fn();
+    getCashboxesMock.mockResolvedValue([cashbox]);
+    const issuedSale: Sale = {
+      ...sale,
+      id: 'sale-refund-conflict-1',
+      kind: 'sale',
+      status: 'issued',
+      paidAmount: 500,
+      salePrice: 500,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-svc',
+          kind: 'service',
+          name: 'Consultation',
+          price: 500,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+      ],
+    };
+    const freshSale: Sale = {
+      ...issuedSale,
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    const refundedSale: Sale = {
+      ...freshSale,
+      paidAmount: 300,
+      updatedAt: '2026-01-01T00:06:00.000Z',
+    };
+    refundSalePaymentMock
+      .mockRejectedValueOnce(
+        new Error('Sale was modified by another user. Reload and try again.'),
+      )
+      .mockResolvedValueOnce(refundedSale);
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [issuedSale],
+      currentEmployee: {
+        ...employee,
+        permissions: [
+          'orders.view',
+          'orders.manage',
+          'sales.manage',
+          'finance.transactions.withdraw',
+        ],
+      },
+      onSaleUpdate,
+      onError,
+      onSuccess,
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Refund to client' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByRole('heading', { name: 'Refund payment' }),
+    ).toBeInTheDocument();
+    const amountInput = within(dialog)
+      .getAllByDisplayValue('500')
+      .find((input) => !(input as HTMLInputElement).disabled) as HTMLInputElement;
+    fireEvent.change(amountInput, { target: { value: '200' } });
+
+    getSaleByIdMock.mockResolvedValue(freshSale);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Refund to client' }));
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+      );
+    });
+    expect(getSaleByIdMock).toHaveBeenCalledWith('sale-refund-conflict-1');
+    expect(onSaleUpdate).toHaveBeenCalledWith(freshSale);
+
+    // Modal stays open with user-entered amount preserved
+    const openDialog = screen.getByRole('dialog');
+    expect(
+      within(openDialog).getByRole('heading', { name: 'Refund payment' }),
+    ).toBeInTheDocument();
+    expect(
+      within(openDialog).getByDisplayValue('200'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(openDialog).getByRole('button', { name: 'Refund to client' }));
+
+    await waitFor(() => {
+      expect(refundSalePaymentMock).toHaveBeenCalledTimes(2);
+    });
+    expect(refundSalePaymentMock.mock.calls[1]?.[1]).toEqual(
+      expect.objectContaining({
+        amount: '200',
+        expectedUpdatedAt: freshSale.updatedAt,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('heading', { name: 'Refund payment' }),
+      ).not.toBeInTheDocument();
+    });
+    expect(onSuccess).toHaveBeenCalled();
+  });
+
+  it('awaits 409 conflict reload before executing subsequent queued workspace Remove action', async () => {
+    const onError = vi.fn();
+    const onSaleUpdate = vi.fn();
+    const editableSale: Sale = {
+      ...sale,
+      id: 'sale-remove-conflict-1',
+      kind: 'sale',
+      status: 'new',
+      paidAmount: 0,
+      salePrice: 300,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      lineItems: [
+        {
+          id: 'li-a',
+          kind: 'service',
+          name: 'Service A',
+          price: 100,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+        {
+          id: 'li-b',
+          kind: 'service',
+          name: 'Service B',
+          price: 200,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+      ],
+    };
+    const freshSale: Sale = {
+      ...editableSale,
+      updatedAt: '2026-01-01T00:05:00.000Z',
+    };
+    const afterSecondRemove: Sale = {
+      ...freshSale,
+      lineItems: [freshSale.lineItems![0]],
+      updatedAt: '2026-01-01T00:06:00.000Z',
+    };
+
+    let resolveReload!: (value: Sale) => void;
+    updateSaleWorkspaceMock
+      .mockRejectedValueOnce(
+        new Error('Sale was modified by another user. Reload and try again.'),
+      )
+      .mockResolvedValueOnce(afterSecondRemove);
+
+    renderWorkspace({
+      activeTab: 'sales',
+      sales: [editableSale],
+      currentEmployee: {
+        ...employee,
+        permissions: ['orders.view', 'orders.manage', 'sales.manage'],
+      },
+      onSaleUpdate,
+      onError,
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: /r000001/i }));
+    const removeButtons = await screen.findAllByRole('button', {
+      name: 'Remove',
+    });
+    expect(removeButtons).toHaveLength(2);
+
+    getSaleByIdMock.mockImplementationOnce(
+      () =>
+        new Promise<Sale>((resolve) => {
+          resolveReload = resolve;
+        }),
+    );
+
+    fireEvent.click(removeButtons[0]!);
+    fireEvent.click(removeButtons[1]!);
+
+    await waitFor(() => {
+      expect(getSaleByIdMock).toHaveBeenCalledWith('sale-remove-conflict-1');
+    });
+    // Second queued Remove must wait for getSaleById conflict reload to settle
+    expect(updateSaleWorkspaceMock).toHaveBeenCalledTimes(1);
+
+    resolveReload(freshSale);
+
+    await waitFor(() => {
+      expect(updateSaleWorkspaceMock).toHaveBeenCalledTimes(2);
+    });
+    expect(updateSaleWorkspaceMock.mock.calls[1]?.[1].expectedUpdatedAt).toBe(
+      freshSale.updatedAt,
+    );
+    expect(onError).toHaveBeenCalledWith(
+      'Sale was updated by another user. Latest data loaded. Review the changes and retry.',
+    );
   });
 });

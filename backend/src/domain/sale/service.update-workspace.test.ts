@@ -5,7 +5,6 @@ import * as catalogProductService from '../catalog-product/service';
 import * as serviceCatalogService from '../service-catalog/service';
 import { Employee } from '../employee/model';
 import { Product } from '../product/model';
-import * as errors from '../../shared/lib/errors';
 import * as parsers from '../../shared/lib/parsers';
 import { Sale } from './model';
 import { updateSaleWorkspace } from './service';
@@ -84,7 +83,6 @@ const installSpies = () => {
     get: () => 0,
   });
 
-  vi.spyOn(errors, 'assertNotStale').mockImplementation(() => undefined);
   vi.spyOn(catalogProductService, 'upsertCatalogProducts').mockResolvedValue(
     undefined as never,
   );
@@ -154,6 +152,7 @@ describe('updateSaleWorkspace line items', () => {
       kind: 'repair',
       status: 'new',
       lineItems: [lineItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].lineItems[0].name).toBe('Wireless Mouse');
@@ -179,6 +178,7 @@ describe('updateSaleWorkspace line items', () => {
       kind: 'sale',
       status: 'new',
       lineItems: [lineItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].lineItems[0].name).toBe('Wireless Mouse');
@@ -220,6 +220,7 @@ describe('updateSaleWorkspace line items', () => {
       status: 'paid',
       paidAmount: 100,
       lineItems: nextItems,
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].status).toBe('new');
@@ -254,6 +255,7 @@ describe('updateSaleWorkspace line items', () => {
         status: 'issued',
         paidAmount: 100,
         lineItems: [lineItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow('Product shipped but payment has not been received.');
   });
@@ -279,6 +281,7 @@ describe('updateSaleWorkspace line items', () => {
       kind: 'repair',
       status: 'new',
       lineItems: nextItems,
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].lineItems).toHaveLength(2);
@@ -314,6 +317,7 @@ describe('updateSaleWorkspace line items', () => {
         kind: 'sale',
         status: 'new',
         lineItems: [invalidItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(
       'Serialized product line items must contain exactly one serial number and quantity 1.',
@@ -347,6 +351,7 @@ describe('updateSaleWorkspace line items', () => {
         kind: 'sale',
         status: 'new',
         lineItems: [serializedLineItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(
       'Serialized product line item must reference the matching stock product.',
@@ -385,6 +390,7 @@ describe('updateSaleWorkspace line items', () => {
         kind: 'sale',
         status: 'new',
         lineItems: [invalidItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(
       'Serialized stock products cannot be sold with quantity greater than 1.',
@@ -412,6 +418,7 @@ describe('updateSaleWorkspace line items', () => {
       status: 'issued',
       paidAmount: 150,
       lineItems: [lineItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
@@ -448,6 +455,7 @@ describe('updateSaleWorkspace line items', () => {
       status: 'issued',
       paidAmount: 500,
       lineItems: [serializedLineItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
@@ -479,6 +487,7 @@ describe('updateSaleWorkspace line items', () => {
         status: 'issuedWithoutRepair',
         paidAmount: 500,
         lineItems: [serializedLineItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(
       'Refund client payment for bound products and return them to stock first.',
@@ -505,6 +514,7 @@ describe('updateSaleWorkspace line items', () => {
       kind: 'repair',
       status: 'inRepair',
       lineItems: [lineItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
@@ -531,6 +541,7 @@ describe('updateSaleWorkspace line items', () => {
       status: 'issued',
       paidAmount: 150,
       lineItems: [lineItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
@@ -570,6 +581,7 @@ describe('updateSaleWorkspace line items', () => {
       masterId: master._id,
       deviceName: 'System Block',
       serialNumber: '',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].master).toBe(master._id);
@@ -605,6 +617,7 @@ describe('updateSaleWorkspace line items', () => {
       kind: 'repair',
       status: 'new',
       userNote: 'Call client before pickup',
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls[0].userNote).toBe('Call client before pickup');
@@ -644,6 +657,7 @@ describe('updateSaleWorkspace line items', () => {
       status: 'returned',
       paidAmount: 700,
       lineItems: [serviceItem],
+      expectedUpdatedAt: currentSale.updatedAt.toISOString(),
     });
 
     expect(updateCalls).toHaveLength(1);
@@ -679,6 +693,7 @@ describe('updateSaleWorkspace line items', () => {
         status: 'returned',
         paidAmount: 0,
         lineItems: [lineItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(
       'Sale can be marked returned only after products are returned to stock and client payment is fully refunded.',
@@ -719,6 +734,7 @@ describe('updateSaleWorkspace line items', () => {
         status: 'returned',
         paidAmount: 1000,
         lineItems: [serviceItem],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
       }),
     ).rejects.toThrow(
       'Sale can be marked returned only after products are returned to stock and client payment is fully refunded.',
@@ -863,7 +879,10 @@ describe('updateSaleWorkspace without finance.view', () => {
 
     await updateSaleWorkspace(
       currentSale._id,
-      { masterId: assignedMaster._id },
+      {
+        masterId: assignedMaster._id,
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+      },
       masterWithoutFinance as never,
     );
 
@@ -877,7 +896,10 @@ describe('updateSaleWorkspace without finance.view', () => {
 
     await updateSaleWorkspace(
       currentSale._id,
-      { userNote: 'Call client before pickup' },
+      {
+        userNote: 'Call client before pickup',
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+      },
       masterWithoutFinance as never,
     );
 
@@ -898,7 +920,10 @@ describe('updateSaleWorkspace without finance.view', () => {
 
     await updateSaleWorkspace(
       currentSale._id,
-      { timeline: [chatEntry] },
+      {
+        timeline: [chatEntry],
+        expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+      },
       masterWithoutFinance as never,
     );
 
@@ -919,7 +944,10 @@ describe('updateSaleWorkspace without finance.view', () => {
     await expectForbidden(
       updateSaleWorkspace(
         currentSale._id,
-        { lineItems: [tampered] },
+        {
+          lineItems: [tampered],
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+        },
         masterWithoutFinance as never,
       ),
       /Direct cost snapshot modifications require .*finance\.view/i,
@@ -937,10 +965,103 @@ describe('updateSaleWorkspace without finance.view', () => {
     await expectForbidden(
       updateSaleWorkspace(
         currentSale._id,
-        { lineItems: [tampered] },
+        {
+          lineItems: [tampered],
+          expectedUpdatedAt: currentSale.updatedAt.toISOString(),
+        },
         masterWithoutFinance as never,
       ),
       /Modifying financial cost overrides requires .*finance\.view/i,
     );
+  });
+});
+
+describe('updateSaleWorkspace expectedUpdatedAt contract', () => {
+  it('rejects missing or stale expectedUpdatedAt on normal workspace patches before stock or DB writes', async () => {
+    currentSale = buildExistingSale('repair');
+    vi.spyOn(parsers, 'normalizeSalePayload').mockReturnValue({
+      kind: 'repair',
+      status: 'issued',
+      paidAmount: 150,
+      deviceName: '',
+      serialNumber: '',
+      discount: { mode: 'amount', value: 0 },
+      timeline: [],
+      paymentHistory: [],
+      lineItems: [lineItem],
+      masterId: '',
+      issuedById: '',
+    } as never);
+
+    await expect(
+      updateSaleWorkspace(currentSale._id, {
+        kind: 'repair',
+        status: 'issued',
+        paidAmount: 150,
+        lineItems: [lineItem],
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+
+    await expect(
+      updateSaleWorkspace(currentSale._id, {
+        kind: 'repair',
+        status: 'issued',
+        paidAmount: 150,
+        lineItems: [lineItem],
+        expectedUpdatedAt: '2026-05-23T09:59:59.000Z',
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+    });
+
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('requires expectedUpdatedAt on manual comment patch (400 if absent) while still appending on stale version', async () => {
+    currentSale = buildExistingSale('repair');
+    const chatEntry = {
+      id: 'tl-chat-2',
+      kind: 'manual',
+      author: 'Manager',
+      message: 'Concurrent comment',
+      createdAt: new Date('2026-05-23T11:00:00.000Z'),
+    };
+    vi.spyOn(parsers, 'normalizeSalePayload').mockReturnValue({
+      kind: 'repair',
+      status: 'new',
+      paidAmount: 0,
+      deviceName: '',
+      serialNumber: '',
+      discount: { mode: 'amount', value: 0 },
+      timeline: [chatEntry],
+      paymentHistory: [],
+      lineItems: [],
+      masterId: '',
+      issuedById: '',
+    } as never);
+
+    await expect(
+      updateSaleWorkspace(currentSale._id, {
+        timeline: [chatEntry],
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+    expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
+
+    await updateSaleWorkspace(currentSale._id, {
+      timeline: [chatEntry],
+      expectedUpdatedAt: '2026-05-23T09:00:00.000Z',
+    });
+
+    expect(Sale.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    const [filter, rawUpdate] = vi.mocked(Sale.findOneAndUpdate).mock.calls[0] ?? [];
+    expect(filter).toEqual({ _id: currentSale._id });
+    expect((rawUpdate as { $push?: unknown }).$push).toBeDefined();
   });
 });

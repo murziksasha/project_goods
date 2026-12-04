@@ -221,24 +221,13 @@ Related: [SALE_FLOW.md](./SALE_FLOW.md) · [ORDER_CARD.md](./ORDER_CARD.md) · [
 
 ## Product Remove/Return Rules (Money vs Stock)
 
-- In sales card, product return is split into two distinct steps:
-  1. `Refund to client` (finance operation)
-  2. Product row action (line removal or stock return, depending on status)
-- Product row action must NOT open refund modal.
-- Product `Remove` is enabled only when all conditions are true:
-  - order is not paid (`paidAmount = 0`)
-  - card status is editable (`new`, `reserved`, `paid`, `away`)
-  - line item has no bound serial numbers
-- If any condition is not met, `Remove` is disabled and shows tooltip with block reason.
-- Required refund amount for stock return validation remains discount-aware (line share in discounted order total).
-- `Remove` deletes line item from sale card only (no warehouse receive modal and no stock movement).
-- For `issued` sale, product stock acceptance must use `Return` action and warehouse modal.
-- `Return` is shown only for issued serialized product rows with a bound sold serial.
-- `Return` is blocked until the required refund for that line has already been completed.
-- For `issued` sale return completion:
-  - after required refund is completed and product is received back to stock,
-  - if product line items are fully returned and `paidAmount = 0`,
-  - the same stock-return request (`PATCH /sales/:saleId/return-line-item-stock`) atomically switches status to `returned` (with `issuedBy`); on `409` conflict the modal closes and reloads the latest card before any stock change.
+- In sales card, line-item return/remove follows status and payment state:
+  - **Editable cards (`new`, `reserved`, `paid`, `away`) with `paidAmount <= maxPaidAfterReturn` and unbound serials:** `Remove` deletes the row from the card only (no warehouse receive modal and no stock movement). It returns a completion promise, waits for queued saves (`await reloadSaleAfterConflict` on `409`), and does not open refund modal.
+  - **`issued` sales with bound `serialNumbers`:** row action switches to `Return`.
+    - When `paidAmount > 0` and `paidAmount > maxPaidAfterReturn` (positive selection cap), `Return` opens `ReturnSerialLineModal` (`PATCH /sales/:saleId/return-line-item-serials`): serial checkboxes (all checked by default, min 1), full-width warehouse select, cashbox select (`finance.transactions.withdraw` + `allowedCashboxIds`), and an **editable** refund amount capped by discounted selection share `(calculateLineItemRefundableAmount * selectedCount / quantity, min paidAmount)`, plus a `Max for selection` button. If all serials of the last product line are returned and `paidAmount` drops to `0`, the same request atomically sets `status: 'returned'` (`issuedBy`, `statusTransitions`).
+    - When `paidAmount <= maxPaidAfterReturn` (already refunded / unpaid), `Return` opens `ReturnLineItemModal` (`PATCH /sales/:saleId/return-line-item-stock`, warehouse only; also auto-sets `returned` when last product removed at `paidAmount = 0`). Repair final statuses also remain on `ReturnLineItemModal`.
+  - Required refund/removal validation remains discount-aware (`maxPaidAfterReturn`).
+  - On `409` conflict, return modals close and await card reload; `RefundModal` (`Refund to client`) and `PaymentModal` reload fresh `Sale`, preserve entered amount, and stay open so retrying sends fresh `expectedUpdatedAt`.
 
 ## Service Remove Rules
 
@@ -254,16 +243,12 @@ Related: [SALE_FLOW.md](./SALE_FLOW.md) · [ORDER_CARD.md](./ORDER_CARD.md) · [
     - **Row 1:** `Receive to warehouse` dropdown menu spans full width (`.return-sale-warehouse-field`), populated dynamically with actual active warehouses configured in the app (fallback to default service center if none configured).
     - **Row 2:** `Refund from cashbox` dropdown and `Refund amount` read-only field display side-by-side (`minmax(0, 1fr)` each) on desktop/tablet.
   - Cashbox field uses a stacked label-above-select pattern (not inline 90px grid) to ensure full visibility of selected cashbox names.
-  - **Refund Amount & Amount Toggle:**
-    - The `Refund amount` field is read-only (`readOnly`, `aria-readonly="true"`).
+  - **Refund Amount & Amount Presets:**
+    - The `Refund amount` field is **editable** (`type="text"`, `inputMode="decimal"`).
     - Opening the modal pre-fills `Refund amount` with goods-only total (`goodsOnlyAmount = Math.max(0, Math.min(productTotal, paidAmount))`).
-    - The green badge is an interactive action button (`.payment-cash-button`):
-      - When `paidAmount !== goodsOnlyAmount`:
-        - If current refund amount equals `goodsOnlyAmount`, the button displays **`Full amount`** (`orders.payment.fullAmount`); clicking it switches refund amount to `paidAmount`.
-        - If current refund amount equals `paidAmount`, the button displays **`Goods only`** (`orders.payment.goodsOnly`); clicking it toggles refund amount back to `goodsOnlyAmount`.
-      - When `paidAmount === goodsOnlyAmount`, the button remains **`Full amount`** and reapplies `paidAmount`.
-    - Submit is enabled when refund amount matches either `goodsOnlyAmount` or `paidAmount` (and `> 0`, `<= paidAmount`). Arbitrary amounts are rejected.
-    - Full-sale return with goods-only refund returns product lines to stock and leaves non-product services on the returned order; full refund returns product lines and zeroes client payment.
-    - Both line-item stock return and full-sale return (`PATCH /sales/:saleId/return`) send `expectedUpdatedAt`; on `409` conflict the modal closes and reloads the card without touching stock or creating a refund transaction.
+    - Both **`Goods only`** (shown when `goodsOnlyAmount !== paidAmount`) and **`Full amount`** preset buttons fill the corresponding number when clicked.
+    - Submit is enabled whenever `0 < amount <= paidAmount` (arbitrary partial refund amounts between goods-only and `paidAmount` are allowed); cashbox tx notes `Full return` iff equal to `paidAmount`, otherwise `Return`.
+    - Product lines return to stock, non-product service lines remain on the `returned` order (along with any unrefunded `paidAmount`), and `issuedBy` is recorded by the backend in the same request.
+    - Both line-item return routes and full-sale return (`PATCH /sales/:saleId/return`) send mandatory `expectedUpdatedAt`; on `409` conflict the modal closes and reloads the card without leaving a dangling stock delta or cashbox transaction.
   - Responsive behavior (<= 720px): collapses to a single column where all fields stack vertically at full width; `.payment-cash-button` maintains a touch-friendly min-height of 38px.
 

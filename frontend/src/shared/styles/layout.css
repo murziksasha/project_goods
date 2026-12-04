@@ -4343,8 +4343,47 @@ button.payment-summary-discount-badge:hover:not(:disabled) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
-.return-sale-warehouse-field {
+.return-sale-warehouse-field,
+.return-serials-field {
   grid-column: 1 / -1;
+}
+
+.return-sale-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-self: start;
+}
+
+.return-serial-checkbox-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.return-serial-checkbox-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-line-input);
+  border-radius: var(--radius-control);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.return-serial-checkbox-item input {
+  width: auto;
+  margin: 0;
+}
+
+.return-serial-max-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 
 .payment-modal-footer {
