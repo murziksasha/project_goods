@@ -75,6 +75,7 @@ The warehouse toolbar search box (`WarehouseToolbar`) is shared by `Stock balanc
 3. fallback `-`
 
 - Search mode `By supplier`, the supplier filter, and the `Supplier` column must use this same priority so the visible value and filtering behavior stay consistent.
+- `Models` (group row uses the first unit's label) and `Units` share `renderStockCell`. Clicking the supplier name opens stock unit edit (`onEdit(product)`). Hovering shows a copy icon (`CopyableValue`, omitted when the label is `-`) that copies the full label (`getStockSupplierLabel`) without opening edit; the 148px column width stays unchanged and cell overflow rules keep the icon inside the cell while truncating the name. Spec: [UI_DESIGN_SYSTEM.md — Hover copy icon](./UI_DESIGN_SYSTEM.md#hover-copy-icon).
 
 ### 2.1) Supplier Order Provenance Is Unit-Level
 
@@ -169,15 +170,16 @@ The warehouse toolbar search box (`WarehouseToolbar`) is shared by `Stock balanc
 4. rows use compact spacing for dense scanning; truncated cells show a hover tooltip
 5. `Warehouse` and `Location` are displayed as readable badges; warehouse badge uses the service-center color when set
 6. `Client order` and `Supplier order` links are displayed as compact badges. Hover shows a copy icon; only the icon copies the visible number. Badge click still opens the sale/order card or supplier-order modal.
-7. `Note` is a compact single-line column; long text is truncated with ellipsis and exposes the full note in the native hover tooltip
-8. `Action` is a kebab menu (`⋮`) with `Transfer` (when a transfer handler is provided) and `Delete`:
+7. `Supplier` keeps its 148px column width, truncates overflowing names with ellipsis, opens unit edit on name click, and reveals a hover copy icon (`CopyableValue`, omitted for `-`) inside the cell that copies the full supplier label (`getStockSupplierLabel`) without opening edit
+8. `Note` is a compact single-line column; long text is truncated with ellipsis and exposes the full note in the native hover tooltip
+9. `Action` is a kebab menu (`⋮`) with `Transfer` (when a transfer handler is provided) and `Delete`:
    - rendered for unit rows, and on multi-unit group rows in `Models` view whenever at least one unit of that group is checked
    - rendered via a `document.body` portal (`createPortal`) with `position: fixed` so the menu is never clipped by table cell `overflow: hidden` or `.catalog-table-wrap` horizontal scrolling
    - uses fixed coordinates from trigger `getBoundingClientRect()`, right-aligned to the trigger button
    - smart vertical placement: opens below the button by default; flips above when remaining viewport space below is insufficient (`< 90px`) and there is enough room above
    - dismiss behavior: closes on outside click (`pointerdown`), `Escape` key, window scroll/resize, or when an action is selected
    - cell style `.warehouse-stock-cell-action` keeps `overflow: visible`
-9. empty state must explicitly suggest adjusting search or filters
+10. empty state must explicitly suggest adjusting search or filters
 
 ### 4.4.1) Stock View Modes (`Models` / `Units`)
 
@@ -305,7 +307,7 @@ Canonical UI for `Serials x/y` → `SerialBindModal` on **opened sale and repair
 ### 4.4) Product Model Detail Modal
 
 - In `Warehouse -> Stock balances`, clicking `Name`, `Serial #`, `Article`, or `Note` opens the shared product model modal for the row's exact product name.
-- Hover on `Name`, `Serial #`, `Article`, `Client order`, and `Supplier order` shows a copy icon. Only the icon copies; name/serial/article clicks still open the model/serial card, and order badges still open the sale/order or supplier-order modal. `Note` has no copy icon. Spec: [UI_DESIGN_SYSTEM.md — Hover copy icon](./UI_DESIGN_SYSTEM.md#hover-copy-icon).
+- Hover on `Name`, `Serial #`, `Article`, `Client order`, `Supplier order`, and `Supplier` shows a copy icon. Only the icon copies; name/serial/article clicks still open the model/serial card, order badges still open the sale/order or supplier-order modal, and supplier click still opens unit edit (`-` placeholder has no copy icon). `Note` has no copy icon. Spec: [UI_DESIGN_SYSTEM.md — Hover copy icon](./UI_DESIGN_SYSTEM.md#hover-copy-icon).
 - In `MAIN INFORMATION`, hovering or focusing anywhere on the `Article` field row (label or input) reveals a copy icon on the `Article` label that copies the trimmed current draft (including unsaved edits, and in read-only/disabled states when non-empty). Spec: [UI_DESIGN_SYSTEM.md — Hover copy icon](./UI_DESIGN_SYSTEM.md#hover-copy-icon).
 - `Note` click opens the same modal so the operator can view or edit the full note in `MAIN INFORMATION -> Note`.
 - The modal aggregates only `Product` rows whose normalized name exactly equals the opened name (trim + lowercase); similar names such as `Mi Box S Gen 3` and `Mi Box S Gen 3 Pro` must stay separate.
