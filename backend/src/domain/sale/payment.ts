@@ -3,10 +3,8 @@ import { Sale, type SaleDocument } from './model';
 import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
-import {
-  createFinanceTransaction,
-  rollbackFinanceTransaction,
-} from '../finance/service';
+import { createFinanceTransaction } from '../finance/service';
+import { rollbackBookedFinanceTransaction } from './finance-rollback';
 import {
   requireSaleVersion,
   updateSaleAtomicallyWithRebase,
@@ -339,11 +337,7 @@ export const acceptSalePayment = async (
     });
   } catch (error) {
     if (transactionId) {
-      try {
-        await rollbackFinanceTransaction(transactionId);
-      } catch {
-        // Keep rolling back stock and surface the original Sale write error.
-      }
+      await rollbackBookedFinanceTransaction(transactionId);
     }
     if (stockDeltasApplied) {
       await applyStockDeltas(
@@ -540,11 +534,7 @@ export const refundSalePayment = async (
     });
   } catch (error) {
     if (transactionId) {
-      try {
-        await rollbackFinanceTransaction(transactionId);
-      } catch {
-        // Keep rolling back stock and surface the original Sale write error.
-      }
+      await rollbackBookedFinanceTransaction(transactionId);
     }
     if (stockDeltasApplied) {
       await applyStockDeltas(

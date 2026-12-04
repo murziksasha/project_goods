@@ -4,10 +4,8 @@ import { Sale, type SaleDocument } from './model';
 import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
-import {
-  createFinanceTransaction,
-  rollbackFinanceTransaction,
-} from '../finance/service';
+import { createFinanceTransaction } from '../finance/service';
+import { rollbackBookedFinanceTransaction } from './finance-rollback';
 import {
   requireSaleVersion,
   toAtomicSaleUpdate,
@@ -20,6 +18,7 @@ import {
   assertWorkspaceState,
   calculateLineItemRefundableAmount,
   calculateTotalAfterDiscount,
+  maxRefundForReturnedQuantity,
   receiveProductToWarehouse,
 } from './internal';
 import type { EmployeeDocument } from '../employee/model';
@@ -132,14 +131,21 @@ export const returnSaleLineItem = async (
   isValidObjectIdOrThrow(productId, 'lineItems.productId');
 
   const refundAmount = Math.round(toNumber(payload.refundAmount) * 100) / 100;
-  const itemTotal = Math.round(lineItem.price * lineItem.quantity * 100) / 100;
+  const maxRefund = maxRefundForReturnedQuantity(
+    sale,
+    lineItem,
+    sale.lineItems ?? [],
+    lineItem.quantity,
+  );
   if (
     !Number.isFinite(refundAmount) ||
     refundAmount <= 0 ||
-    refundAmount > itemTotal ||
-    refundAmount > (sale.paidAmount ?? 0)
+    refundAmount > maxRefund
   ) {
-    throw new HttpError(400, 'Refund amount cannot exceed item total or paid amount.');
+    throw new HttpError(
+      400,
+      'Refund amount cannot exceed the line refundable share or paid amount.',
+    );
   }
 
   const cashboxId = String(payload.cashboxId ?? '').trim();
@@ -231,11 +237,7 @@ export const returnSaleLineItem = async (
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
     if (transactionId) {
-      try {
-        await rollbackFinanceTransaction(transactionId);
-      } catch {
-        // Keep rolling back stock and surface the original Sale write error.
-      }
+      await rollbackBookedFinanceTransaction(transactionId);
     }
     await Product.findByIdAndUpdate(productId, {
       $inc: { quantity: -lineItem.quantity },
@@ -320,19 +322,12 @@ export const returnSaleLineItemBySerials = async (
     throw new HttpError(400, 'Serial count cannot exceed line item quantity.');
   }
 
-  const lineRefundable = calculateLineItemRefundableAmount(
+  const maxRefundForSelection = maxRefundForReturnedQuantity(
     sale,
     lineItem,
     sale.lineItems ?? [],
+    returnQuantity,
   );
-  const selectionShare =
-    lineItem.quantity > 0
-      ? returnQuantity === lineItem.quantity
-        ? lineRefundable
-        : (lineRefundable * returnQuantity) / lineItem.quantity
-      : 0;
-  const maxRefundForSelection =
-    Math.round(Math.min(selectionShare, sale.paidAmount ?? 0) * 100) / 100;
   const refundAmount = Math.round(toNumber(payload.refundAmount) * 100) / 100;
   if (
     !Number.isFinite(refundAmount) ||
@@ -484,11 +479,7 @@ export const returnSaleLineItemBySerials = async (
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
     if (transactionId) {
-      try {
-        await rollbackFinanceTransaction(transactionId);
-      } catch {
-        // Keep rolling back stock and surface the original Sale write error.
-      }
+      await rollbackBookedFinanceTransaction(transactionId);
     }
     await Product.findByIdAndUpdate(productId, {
       $inc: { quantity: -returnQuantity },
@@ -824,11 +815,7 @@ export const returnSale = async (
     return formatReturnSaleResult(updatedSale, actor);
   } catch (error) {
     if (transactionId) {
-      try {
-        await rollbackFinanceTransaction(transactionId);
-      } catch {
-        // Keep rolling back stock and surface the original Sale write error.
-      }
+      await rollbackBookedFinanceTransaction(transactionId);
     }
     for (const product of previousProducts) {
       await Product.findByIdAndUpdate(product.productId, {

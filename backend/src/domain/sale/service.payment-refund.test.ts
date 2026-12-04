@@ -410,6 +410,7 @@ describe('sale payment/refund finance coupling', () => {
 
   it('rolls back finance transaction and stock when acceptSalePayment sale write hits 409', async () => {
     setupPaymentMocks(buildSale());
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue(leanResult(null) as never);
     vi.spyOn(Sale, 'exists').mockResolvedValue({ _id: saleId } as never);
 
@@ -436,6 +437,8 @@ describe('sale payment/refund finance coupling', () => {
       { $inc: { quantity: 1 } },
       expect.anything(),
     );
+    expect(errorLog).not.toHaveBeenCalled();
+    errorLog.mockRestore();
   });
 
   it('rolls back finance transaction and stock in refundSalePayment even if rollback throws', async () => {
@@ -444,6 +447,7 @@ describe('sale payment/refund finance coupling', () => {
       status: 'issued',
       paidAmount: 290,
     });
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue({
       lean: vi.fn().mockRejectedValue(new Error('Mongo write failed')),
     } as never);
@@ -469,5 +473,14 @@ describe('sale payment/refund finance coupling', () => {
       { $inc: { quantity: -1 } },
       expect.anything(),
     );
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(String(errorLog.mock.calls[0]?.[0])).toContain(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(String(errorLog.mock.calls[0]?.[0])).toContain(
+      'Cashbox movement remains',
+    );
+    expect(String(errorLog.mock.calls[0]?.[1])).toContain('Rollback failed');
+    errorLog.mockRestore();
   });
 });

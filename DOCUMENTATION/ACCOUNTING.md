@@ -83,7 +83,7 @@ This document defines financial behavior in the `Accounting` workspace (cashboxe
 - Order-linked finance transactions cannot be cancelled from Accounting:
   - notes matching payment/refund/return order patterns (`Payment for order`, `Refund for order`, `Return for sale`, `Serial return for sale`, `Full return for sale`, `Оплата замовлення`, etc.)
   - supplier-order payment notes (`Supplier order payment: ...`)
-  - Exception (internal-only): when a `Sale` payment, refund, or return creates an order-linked transaction and the subsequent `Sale` write fails (`409` / DB error), the backend calls internal `rollbackFinanceTransaction` (no public HTTP route) to reverse that transaction automatically.
+  - Exception (internal-only): when a `Sale` payment, refund, or return creates an order-linked transaction and the subsequent `Sale` write fails (`409` / DB error), the backend calls internal `rollbackFinanceTransaction` (no public HTTP route) to reverse that transaction automatically. If that reversal fails, the client still receives the original Sale error, stock is rolled back, and the server log records the transaction id because the cashbox movement remains and must be reconciled manually. Public cancel of an order-linked transaction stays forbidden.
 - Cancellation is available only until the end of the transaction's business day.
 - Business day is calculated in `Europe/Kiev` until company timezone settings exist.
 - After the transaction business day ends, the cancel button is hidden in the UI.

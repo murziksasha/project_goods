@@ -809,4 +809,155 @@ describe('returnSaleLineItem & returnSaleLineItemBySerials version check', () =>
       },
     );
   });
+
+  it('caps returnSaleLineItem by the discounted share of the whole line', async () => {
+    const mouse = {
+      ...lineItem,
+      id: 'li-mouse',
+      name: 'Mouse',
+      price: 1000,
+      quantity: 1,
+    };
+    const service = {
+      id: 'li-service',
+      kind: 'service',
+      name: 'Setup',
+      price: 500,
+      quantity: 1,
+      warrantyPeriod: 0,
+    };
+    const discountedSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 1350,
+      lineItems: [mouse, service],
+      discount: { mode: 'percent', value: 10 },
+      updatedAt: T2,
+    });
+    currentSale = discountedSale;
+
+    await expect(
+      returnSaleLineItem('507f1f77bcf86cd799439012', {
+        lineItemId: mouse.id,
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '1000',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T2.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message:
+        'Refund amount cannot exceed the line refundable share or paid amount.',
+    });
+    expect(Product.findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(financeService.createFinanceTransaction).not.toHaveBeenCalled();
+
+    const result = await returnSaleLineItem('507f1f77bcf86cd799439012', {
+      lineItemId: mouse.id,
+      cashboxId: '507f1f77bcf86cd799439099',
+      refundAmount: '900',
+      warehouse: 'Service center',
+      author: 'Tester',
+      expectedUpdatedAt: T2.toISOString(),
+    });
+
+    expect(result.paidAmount).toBe(450);
+    expect(result.lineItems).toEqual([
+      expect.objectContaining({ id: 'li-service', kind: 'service' }),
+    ]);
+    expect(financeService.createFinanceTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: '900' }),
+    );
+  });
+
+  it('still accepts the sticker price on returnSaleLineItem when the sale has no discount', async () => {
+    const mouse = {
+      ...lineItem,
+      id: 'li-mouse',
+      name: 'Mouse',
+      price: 1000,
+      quantity: 1,
+    };
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 1000,
+      lineItems: [
+        mouse,
+        {
+          id: 'li-service',
+          kind: 'service',
+          name: 'Setup',
+          price: 500,
+          quantity: 1,
+          warrantyPeriod: 0,
+        },
+      ],
+      discount: { mode: 'amount', value: 0 },
+      updatedAt: T2,
+    });
+
+    const result = await returnSaleLineItem('507f1f77bcf86cd799439012', {
+      lineItemId: mouse.id,
+      cashboxId: '507f1f77bcf86cd799439099',
+      refundAmount: '1000',
+      warehouse: 'Service center',
+      author: 'Tester',
+      expectedUpdatedAt: T2.toISOString(),
+    });
+
+    expect(result.paidAmount).toBe(0);
+    expect(financeService.createFinanceTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: '1000' }),
+    );
+  });
+
+  it('logs the transaction id when returnSaleLineItem finance rollback fails and still reverts stock', async () => {
+    currentSale = withFormatSaleFields({
+      ...buildSale('sale'),
+      status: 'issued',
+      paidAmount: 350,
+      lineItems: [lineItem],
+      updatedAt: T2,
+    });
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue({
+      lean: vi.fn().mockRejectedValue(new Error('Mongo write failed')),
+    } as never);
+    vi.spyOn(financeService, 'rollbackFinanceTransaction').mockRejectedValue(
+      new Error('Rollback failed'),
+    );
+
+    await expect(
+      returnSaleLineItem('507f1f77bcf86cd799439012', {
+        lineItemId: lineItem.id,
+        cashboxId: '507f1f77bcf86cd799439099',
+        refundAmount: '350',
+        warehouse: 'Service center',
+        author: 'Tester',
+        expectedUpdatedAt: T2.toISOString(),
+      }),
+    ).rejects.toThrow('Mongo write failed');
+
+    expect(financeService.rollbackFinanceTransaction).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(String(errorLog.mock.calls[0]?.[0])).toContain(
+      '507f1f77bcf86cd799439088',
+    );
+    expect(String(errorLog.mock.calls[0]?.[0])).toContain(
+      'Cashbox movement remains',
+    );
+    expect(String(errorLog.mock.calls[0]?.[1])).toContain('Rollback failed');
+    expect(Product.findByIdAndUpdate).toHaveBeenCalledWith(
+      lineItem.productId,
+      {
+        $inc: { quantity: -1 },
+        $set: { purchasePlace: 'Service center' },
+      },
+    );
+    errorLog.mockRestore();
+  });
 });

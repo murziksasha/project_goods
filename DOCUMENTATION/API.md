@@ -377,6 +377,14 @@ Client status localization rule: keep client status values in original English (
   - Stock product creation/updates belong to warehouse flows.
   - Catalogization flows must use `/catalog-products` and must not create stock entries.
 
+## Sale Line Item Return (2026-12-04)
+
+- `PATCH /sales/:saleId/return-line-item`
+  - Returns one whole product line (full quantity and every bound serial) and withdraws `client_refund`.
+  - The sale card does not call this route. Serialized issued lines use `return-line-item-serials`; already-refunded lines use `return-line-item-stock`.
+  - `refundAmount` may be any value above 0 up to the line's discounted share: the same ceiling `return-line-item-serials` uses when every serial of that line is selected, and never above `paidAmount`.
+  - Without a sale discount that share equals `price × quantity`. With a discount it is the line's portion of the order total after discount (`calculateLineItemRefundableAmount`). A higher amount is `400` before stock or cashbox changes. The line is still removed in full for any accepted amount.
+
 ## Sale Serial Returns (2026-05-17)
 
 - `PATCH /sales/:saleId/return-line-item-serials`
