@@ -158,4 +158,39 @@ describe('updateClientDevice repair sale propagation', () => {
 
     expect(Sale.findOneAndUpdate).not.toHaveBeenCalled();
   });
+
+  it('writes nameKey and searchText from the renamed device', async () => {
+    const previousSearchText = 'client +380000000000 кавомашина delonghi sn-old';
+    const previousName = existingDevice.name;
+    existingDevice.name = 'Кавомашина Delonghi';
+
+    try {
+      await updateClientDevice(deviceId, {
+        clientId,
+        clientName: 'Петр Делонжи',
+        clientPhone: '+380974548557',
+        name: 'Кавомашина Delonghi Magnifica S',
+        serialNumber: 'SN-OLD',
+        note: 'office',
+        source: 'repairOrder',
+        isActive: true,
+      });
+
+      const update = vi.mocked(ClientDevice.findByIdAndUpdate).mock
+        .calls[0]?.[1] as {
+        nameKey: string;
+        searchText: string;
+        serialNumber: string;
+      };
+      expect(update.nameKey).toBe('кавомашина delonghi magnifica s');
+      expect(update.serialNumber).toBe('');
+      expect(update.searchText).toBe(
+        'петр делонжи +380974548557 кавомашина delonghi magnifica s office',
+      );
+      expect(update.searchText).not.toBe(previousSearchText);
+      expect(update.searchText.includes('sn-old')).toBe(false);
+    } finally {
+      existingDevice.name = previousName;
+    }
+  });
 });

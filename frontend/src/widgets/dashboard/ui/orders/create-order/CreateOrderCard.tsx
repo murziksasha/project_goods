@@ -3,6 +3,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDismissibleSuggestions } from '../../../../../shared/lib/useDismissibleSuggestions';
 import { useTranslation } from 'react-i18next';
 import {
+  queryClient,
+  queryKeys,
+} from '../../../../../shared/api/queryClient';
+import {
   getClients,
   getClientHistory,
 } from '../../../../../entities/client';
@@ -726,28 +730,22 @@ export const CreateOrderCard: React.FC<CreateOrderCardProps> = ({
       return;
     }
 
-    // ORDER_FLOW: Device #1 searches Clients goods globally (no clientId filter).
+    // ORDER_FLOW: Device #1 filters the full Clients goods list (no clientId filter, no query endpoint).
     let isActive = true;
     const timeoutId = window.setTimeout(async () => {
       setIsDeviceLookupLoading(true);
       try {
-        const devices = await getClientDevices(deviceLookupQuery);
+        const cachedDevices = queryClient.getQueryData<ClientDevice[]>(
+          queryKeys.clientDevices,
+        );
+        const allDevices = cachedDevices ?? (await getClientDevices(''));
         if (!isActive) return;
-        let suggestions = filterActiveDevicesByQuery(
-          devices,
+        const suggestions = filterActiveDevicesByQuery(
+          allDevices,
           deviceLookupQuery,
         );
 
-        if (suggestions.length === 0) {
-          const allDevices = await getClientDevices('');
-          if (!isActive) return;
-          suggestions = filterActiveDevicesByQuery(
-            allDevices,
-            deviceLookupQuery,
-          );
-        }
-
-        if (isActive) setDeviceSuggestions(suggestions.slice(0, 8));
+        if (isActive) setDeviceSuggestions(suggestions);
       } catch {
         if (isActive) setDeviceSuggestions([]);
       } finally {

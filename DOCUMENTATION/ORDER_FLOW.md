@@ -67,9 +67,12 @@ Related: [ORDER_CARD.md](./ORDER_CARD.md) · [SALE_FLOW.md](./SALE_FLOW.md) · [
 ## Repair Order Device Behavior
 
 - `Device #1` searches in `Products & Services -> Clients goods` (client devices), globally across all clients (no `clientId` filter).
+- `Device #1` filters the already-loaded full Clients goods list (`queryKeys.clientDevices` cache, or `GET /client-devices` without `query` if cache is empty) by current `name` (plus serial number and note tokens). It does not use `GET /client-devices?query` and does not use `searchText`. Keeping `searchText` and `nameKey` current is for `?query=` consumers, including order-card device search ([ORDER_CARD.md](./ORDER_CARD.md)).
+- Matching: every query token appears in `name`, `serialNumber`, or `note`. Client name and phone do not participate.
 - Search returns only active client devices.
+- No row count limit applies to device suggestions (the 8-item product limit does not apply here); the dropdown list scrolls within the existing panel.
 - Device suggestions in `Create order` are deduplicated by canonical device name (case-insensitive).
-- If current `Device #1` value already exactly matches a suggested device name, that suggestion is hidden (no repeated selected item in dropdown).
+- If current `Device #1` value already exactly matches a suggested device name, that suggestion is hidden (no repeated selected item in dropdown), and `Create new` stays disabled while such an active name exists in the full list.
 - Prefix matches stay in the list (example: typed `Телевізор Samsung` still lists `Телевізор Samsung 32`). Operator may keep the typed prefix: click outside the list or Escape hides suggestions without changing the field; lookup returns only after an edit. Rule: [SPEC_SUGGESTIONS_BEHAVIOR.md](./SPEC_SUGGESTIONS_BEHAVIOR.md#dismiss-without-select-rule).
 - `Create new` button is visible but disabled until:
   - tab is `Repair order`

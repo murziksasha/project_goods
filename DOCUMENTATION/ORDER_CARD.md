@@ -28,7 +28,8 @@ Related: [ORDER_FLOW.md](./ORDER_FLOW.md) · [SALE_CARD.md](./SALE_CARD.md) · [
 - Accepted device must not be auto-added to `Products`.
 - `Device` is shown as a compact change control in repair order cards.
 - `Change` near `Device` opens a modal based on active `Clients goods` (`client-devices`) for current client.
-- Device search in the modal uses the same global active `Clients goods` lookup as `Create order -> Device #1`; empty search may show current-client devices.
+- Empty device search lists the current client's active `Clients goods` rows from the loaded collection.
+- A typed device query (2+ characters) uses global `GET /client-devices?query=` (`searchText`). `PUT` and merge refresh `searchText`, so a device renamed in `Clients goods` is found by its new name. Rows last written before that refresh need `npm run backfill:client-device-search-text --prefix backend` before the new name matches. This is not the `Device #1` lookup: that field filters the full list by current `name` and does not read `searchText`.
 - Modal allows selecting an existing client device or creating a new one, then applying it to the order-card draft.
 - Each listed client device also has an `Unbind` action:
   - if the device is not used in orders/sales (`canRemove = true`), unbind deletes the `client-devices` record after confirmation;
@@ -37,7 +38,7 @@ Related: [ORDER_FLOW.md](./ORDER_FLOW.md) · [SALE_CARD.md](./SALE_CARD.md) · [
 - Existing client-device editing remains in `Clients goods`; the order-card modal does not update existing device records.
 - Applying a device can optionally clear the order-specific `S/N`; preserving `S/N` is the default.
 - `Clients goods` stores unique device names per client (case-insensitive).
-- Uniqueness is enforced by canonical `nameKey` (trim + collapsed spaces + lowercase).
+- Uniqueness is enforced by canonical `nameKey` (trim + collapsed spaces + lowercase). `PUT` persists that key with the rename, so the stored key matches the name on screen.
 - Different clients may have the same device name.
 - `Clients goods` does not store or bind `S/N`.
 - On `Save changes`, selected `Device` is persisted to the order snapshot/history.
