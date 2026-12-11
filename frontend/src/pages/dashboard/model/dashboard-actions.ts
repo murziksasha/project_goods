@@ -49,7 +49,9 @@ import type {
 } from '../../../entities/sale';
 import {
   getSaleProductName,
+  isSaleOlderThan,
   mapCachedSalesClientSnapshot,
+  mergeSaleDetailUpdate,
   normalizeSaleKit,
 } from '../../../entities/sale';
 import {
@@ -230,6 +232,7 @@ type DashboardActionParams = {
   mutateDeleteProduct: (productId: string) => Promise<void>;
   mutateDeleteSale: (
     saleId: string,
+    expectedUpdatedAt: string,
   ) => Promise<{ id: string; restoredProductId: string }>;
   mutateCreateService: (
     payload: ServiceCatalogFormValues,
@@ -450,7 +453,9 @@ export const createDashboardActions = ({
         (current: unknown) => {
           if (Array.isArray(current)) {
             return current.map((item: Sale) =>
-              item.id === sale.id ? sale : item,
+              item.id === sale.id && !isSaleOlderThan(sale, item)
+                ? sale
+                : item,
             );
           }
           if (
@@ -462,14 +467,21 @@ export const createDashboardActions = ({
             return {
               ...page,
               items: page.items.map((item) =>
-                item.id === sale.id ? sale : item,
+                item.id === sale.id && !isSaleOlderThan(sale, item)
+                  ? sale
+                  : item,
               ),
             };
           }
           return current;
         },
       );
-      queryClient.setQueryData(queryKeys.saleDetail(sale.id), sale);
+      // Never let an older response (or a compact list row without the
+      // timeline) replace a newer / fuller order card.
+      queryClient.setQueryData<Sale>(
+        queryKeys.saleDetail(sale.id),
+        (current) => mergeSaleDetailUpdate(current, sale),
+      );
     },
     setProductSearchQuery,
     setServiceSearchQuery,
@@ -1507,7 +1519,7 @@ export const createDashboardActions = ({
       }
 
       try {
-        await mutateDeleteSale(sale.id);
+        await mutateDeleteSale(sale.id, sale.updatedAt);
         await safeRefresh(
           refreshProducts,
           i18n.t('dashboard.actions.errors.failedRefreshProducts'),
@@ -1525,6 +1537,15 @@ export const createDashboardActions = ({
           ),
         );
       } catch (requestError) {
+        if (
+          await handleOptimisticConflict(
+            requestError,
+            refreshSales,
+            'dashboard.actions.entities.sale',
+          )
+        ) {
+          return;
+        }
         setError(
           getRequestErrorMessage(
             requestError,

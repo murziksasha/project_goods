@@ -21,6 +21,9 @@ const DEFAULT_MAX_BACKOFF_MS = 30_000;
 const invalidateForPath = (path: string) => {
   if (path.includes('/sales')) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.sales });
+    // Open order cards in other windows must refresh too, otherwise they keep
+    // editing a stale version (409 / lost updates).
+    void queryClient.invalidateQueries({ queryKey: ['saleDetail'] });
     void queryClient.invalidateQueries({ queryKey: ['stockOrderLinks'] });
     void queryClient.invalidateQueries({ queryKey: queryKeys.warehouseReportRoot });
     void queryClient.invalidateQueries({ queryKey: queryKeys.ordersRepairsReportRoot });

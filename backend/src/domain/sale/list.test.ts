@@ -4,15 +4,18 @@ import {
   getSaleById,
   listOccupiedSerialNumbers,
   listSales,
+  updateSaleFavorite,
 } from './list';
 
 vi.mock('../../shared/lib/formatters', () => ({
   formatSale: (sale: {
     _id: { toString: () => string };
     kind: string;
+    isFavorite?: boolean;
   }) => ({
     id: sale._id.toString(),
     kind: sale.kind,
+    ...(sale.isFavorite !== undefined ? { isFavorite: sale.isFavorite } : {}),
   }),
 }));
 
@@ -225,5 +228,107 @@ describe('listOccupiedSerialNumbers', () => {
       },
       _id: { $ne: excludeSaleId },
     });
+  });
+});
+
+describe('updateSaleFavorite', () => {
+  const saleId = '507f1f77bcf86cd799439011';
+  const version = new Date('2026-05-31T10:00:00.000Z');
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('rejects missing expectedUpdatedAt with 400 before writing', async () => {
+    vi.spyOn(Sale, 'findById').mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: { toString: () => saleId },
+        kind: 'sale',
+        updatedAt: version,
+      }),
+    } as never);
+    const findOneAndUpdate = vi.spyOn(Sale, 'findOneAndUpdate');
+
+    await expect(
+      updateSaleFavorite(saleId, { isFavorite: true }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'expectedUpdatedAt is required.',
+    });
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('throws 409 on stale expectedUpdatedAt or concurrent version mismatch', async () => {
+    vi.spyOn(Sale, 'findById').mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: { toString: () => saleId },
+        kind: 'sale',
+        updatedAt: version,
+      }),
+    } as never);
+    const findOneAndUpdate = vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue({
+      lean: vi.fn().mockResolvedValue(null),
+    } as never);
+    vi.spyOn(Sale, 'exists').mockResolvedValue({ _id: saleId } as never);
+
+    await expect(
+      updateSaleFavorite(saleId, {
+        isFavorite: true,
+        expectedUpdatedAt: '2026-05-31T09:59:59.000Z',
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+
+    await expect(
+      updateSaleFavorite(saleId, {
+        isFavorite: true,
+        expectedUpdatedAt: version.toISOString(),
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: saleId, updatedAt: version },
+      { $set: { isFavorite: true } },
+      { returnDocument: 'after', runValidators: true },
+    );
+  });
+
+  it('updates isFavorite atomically when expectedUpdatedAt matches', async () => {
+    vi.spyOn(Sale, 'findById').mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: { toString: () => saleId },
+        kind: 'sale',
+        updatedAt: version,
+        isFavorite: false,
+      }),
+    } as never);
+    const findOneAndUpdate = vi.spyOn(Sale, 'findOneAndUpdate').mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: { toString: () => saleId },
+        kind: 'sale',
+        updatedAt: new Date('2026-05-31T10:01:00.000Z'),
+        isFavorite: true,
+      }),
+    } as never);
+
+    await expect(
+      updateSaleFavorite(saleId, {
+        isFavorite: true,
+        expectedUpdatedAt: version.toISOString(),
+      }),
+    ).resolves.toEqual({
+      id: saleId,
+      kind: 'sale',
+      isFavorite: true,
+    });
+
+    expect(findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: saleId, updatedAt: version },
+      { $set: { isFavorite: true } },
+      { returnDocument: 'after', runValidators: true },
+    );
   });
 });

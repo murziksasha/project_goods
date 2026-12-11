@@ -72,7 +72,7 @@ backend/src/domain/{module}/
 
 - Business logic in `service.ts` (or domain submodules). Controllers parse HTTP (reuse `backend/src/shared/lib/parse/`) and call services.
 - Throw `HttpError` (`AppError` base; centralized middleware catches both). Frontend handles errors via `AppErrorBoundary` + react-query.
-- Auth, concurrency & transactions: mount protected routes after `requireAuthUnlessPublic` in `backend/src/app.ts` with `requirePermission`/`requireAnyPermission`/`requireOwner` + 401/403 coverage in `backend/src/test/api.integration.test.ts`; wrap multi-doc money/stock writes in `withOptionalMongoSession`; enforce `expectedUpdatedAt` via `assertNotStale` (`409`); never expose Mongo credentials (`redactMongoCredentials`) or `openWeatherApiKey`.
+- Auth, concurrency & transactions: mount protected routes after `requireAuthUnlessPublic` in `backend/src/app.ts` with `requirePermission`/`requireAnyPermission`/`requireOwner` + 401/403 coverage in `backend/src/test/api.integration.test.ts`; wrap multi-doc money/stock writes in `withOptionalMongoSession`; enforce `expectedUpdatedAt` via `assertNotStale` (`409`); write `Sale` only through `domain/sale/atomic-write.ts` (version-guarded `findOneAndUpdate`, append-only `timeline`/`paymentHistory`/`returnEvents`; never `Sale.findByIdAndUpdate` with a snapshot) — [STATE_MANAGEMENT.md → Sale write concurrency](DOCUMENTATION/STATE_MANAGEMENT.md#sale-write-concurrency); never expose Mongo credentials (`redactMongoCredentials`) or `openWeatherApiKey`.
 - Stack: Express 5, Mongoose 9, Node + TypeScript (`CommonJS` / `Node16`, `noUncheckedIndexedAccess`).
 
 ## Verification

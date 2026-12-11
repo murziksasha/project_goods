@@ -16,6 +16,7 @@ import {
   isStockCommittedSaleStatus,
   type SaleLineItem,
 } from './stock';
+import { requireSaleVersion, updateSaleAtomically } from './atomic-write';
 
 export type LineCostStatus = 'known' | 'unknown';
 
@@ -1313,6 +1314,7 @@ export const updateSaleLineCosts = async (
   payload: {
     items?: unknown;
     reason?: unknown;
+    expectedUpdatedAt?: unknown;
   },
   employee: Pick<EmployeeDocument, '_id' | 'name' | 'role' | 'permissions'>,
 ) => {
@@ -1321,6 +1323,7 @@ export const updateSaleLineCosts = async (
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, existingSale.updatedAt);
 
   if (!canEmployeeOverrideSaleCosts(employee, existingSale.kind)) {
     throw new HttpError(
@@ -1605,11 +1608,11 @@ export const updateSaleLineCosts = async (
     };
   });
 
-  const updatedSale = await Sale.findByIdAndUpdate(
+  const updatedSale = await updateSaleAtomically({
     saleId,
-    { lineItems: nextLineItems },
-    { returnDocument: 'after', runValidators: true },
-  ).lean<SaleDocument | null>();
+    expectedUpdatedAt: existingSale.updatedAt,
+    update: { set: { lineItems: nextLineItems } },
+  });
 
   if (!updatedSale) {
     throw new HttpError(404, 'Sale not found.');

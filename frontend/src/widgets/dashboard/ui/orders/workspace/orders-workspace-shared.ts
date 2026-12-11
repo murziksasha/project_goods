@@ -1006,6 +1006,25 @@ export const getLineItemRefundableAmount = (
     Math.round(orderTotal * ratio * 100) / 100;
   return Math.max(Math.min(discountedItemTotal, itemTotal), 0);
 };
+export const getSerialSelectionMaxRefund = (
+  sale: Sale,
+  lineItem: OrderLineItem,
+  lineItems: OrderLineItem[],
+  selectedCount: number,
+  paidAmount: number,
+) => {
+  if (selectedCount <= 0 || lineItem.quantity <= 0) return 0;
+  const lineRefundable = getLineItemRefundableAmount(
+    sale,
+    lineItem,
+    lineItems,
+  );
+  const share =
+    selectedCount === lineItem.quantity
+      ? lineRefundable
+      : (lineRefundable * selectedCount) / lineItem.quantity;
+  return Math.round(Math.max(0, Math.min(share, paidAmount)) * 100) / 100;
+};
 export const normalizeProductLookupValue = (value: string) =>
   value.trim().toLowerCase().replace(/\s+/g, ' ');
 

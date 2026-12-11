@@ -178,6 +178,7 @@ describe('OrderCostAuditModal', () => {
           },
         ],
         reason: undefined,
+        expectedUpdatedAt: '2026-11-10T10:00:00.000Z',
       });
     });
     expect(onSuccess).toHaveBeenCalledWith(
@@ -232,6 +233,7 @@ describe('OrderCostAuditModal', () => {
           },
         ],
         reason: 'Оновлена накладна',
+        expectedUpdatedAt: '2026-11-10T10:00:00.000Z',
       });
     });
   });
@@ -291,6 +293,7 @@ describe('OrderCostAuditModal', () => {
           },
         ],
         reason: undefined,
+        expectedUpdatedAt: '2026-11-10T10:00:00.000Z',
       });
     });
   });

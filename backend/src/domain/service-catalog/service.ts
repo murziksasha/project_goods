@@ -14,6 +14,7 @@ import {
 } from '../../shared/lib/errors';
 import { withOptionalMongoSession } from '../../shared/lib/mongo-session';
 import { mergeNotes } from '../shared/merge-notes';
+import { updateSaleWithRetry } from '../sale/atomic-write';
 
 const DUPLICATE_SERVICE_NAME_MESSAGE =
   'Service with this name already exists.';
@@ -697,7 +698,12 @@ export const mergeServices = async (
       { session: session ?? undefined },
     ).lean();
 
-    for (const sale of matchingSales) {
+    for (const listedSale of matchingSales) {
+      await updateSaleWithRetry({
+        saleId: String(listedSale._id),
+        snapshot: listedSale,
+        session: session ?? null,
+        build: (sale) => {
       const nextLineItems = (sale.lineItems ?? []).map((item) => {
         if (item.kind !== 'service') return item;
         const matchesById =
@@ -712,11 +718,9 @@ export const mergeServices = async (
         };
       });
 
-      await Sale.findByIdAndUpdate(
-        sale._id,
-        { lineItems: nextLineItems },
-        { session: session ?? undefined },
-      );
+      return { lineItems: nextLineItems };
+        },
+      });
     }
 
     targetService.note = mergedNote;

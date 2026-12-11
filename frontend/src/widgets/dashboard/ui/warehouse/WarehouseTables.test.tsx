@@ -499,6 +499,67 @@ describe('StockTable client and supplier order copy', () => {
   });
 });
 
+describe('StockTable supplier copy', () => {
+  it('copies full supplier name from purchasePlace or linked order without calling onEdit, keeps name click, and hides copy for placeholder -', async () => {
+    const onEdit = vi.fn();
+    const copySpy = vi
+      .spyOn(clipboard, 'copyTextToClipboard')
+      .mockResolvedValue(true);
+
+    const legacyProduct: Product = {
+      ...product,
+      id: 'product-legacy',
+      purchasePlace: 'ЧіпЗона ChipZone Long Supplier Name',
+    };
+    const linkedProduct: Product = {
+      ...product,
+      id: 'product-linked',
+      purchasePlace: 'Legacy Place',
+    };
+    const emptySupplierProduct: Product = {
+      ...product,
+      id: 'product-empty',
+      purchasePlace: '',
+    };
+
+    render(
+      <StockTable
+        {...stockTableProps}
+        products={[legacyProduct, linkedProduct, emptySupplierProduct]}
+        visibleColumns={['supplier']}
+        supplierOrdersByProductId={{
+          [linkedProduct.id]: [linkedSupplierOrder],
+        }}
+        onEdit={onEdit}
+      />,
+    );
+
+    const copyButtons = screen.getAllByRole('button', { name: 'Copy' });
+    expect(copyButtons).toHaveLength(2);
+
+    fireEvent.click(copyButtons[0]);
+    await waitFor(() => {
+      expect(copySpy).toHaveBeenCalledWith(
+        'ЧіпЗона ChipZone Long Supplier Name',
+      );
+    });
+
+    fireEvent.click(copyButtons[1]);
+    await waitFor(() => {
+      expect(copySpy).toHaveBeenCalledWith('AliExpress');
+    });
+    expect(onEdit).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByText('ЧіпЗона ChipZone Long Supplier Name'),
+    );
+    fireEvent.click(screen.getByText('AliExpress'));
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onEdit).toHaveBeenNthCalledWith(1, legacyProduct);
+    expect(onEdit).toHaveBeenNthCalledWith(2, linkedProduct);
+  });
+});
+
 describe('StockTable models view', () => {
   it('groups matching products and expands serials', () => {
     const second: Product = {

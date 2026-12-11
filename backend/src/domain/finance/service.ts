@@ -20,6 +20,7 @@ export {
   getFinanceTransactionTypeForCancel,
   createFinanceTransaction,
   cancelFinanceTransaction,
+  rollbackFinanceTransaction,
   updateFinanceTransactionNote,
   listFinanceTransactions,
   getFinanceReport,

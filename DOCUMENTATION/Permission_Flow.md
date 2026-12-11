@@ -116,11 +116,11 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 | `GET /sales` | `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. |
 | `POST /sales/stock-links` | Same read set as `GET /sales`. |
 | `POST /sales`, `PUT /sales/:saleId`, `DELETE /sales/:saleId` | `orders.manage` for repair orders; `sales.manage` for product sales. |
-| `PATCH /sales/:saleId/workspace` (comment-only) | `orders.chat`. |
+| `PATCH /sales/:saleId/workspace` (comment-only) | `orders.chat`. Body `{ timeline: [newManualEntry], expectedUpdatedAt }`; appended without the version check, never overwrites history ([STATE_MANAGEMENT.md](./STATE_MANAGEMENT.md#sale-write-concurrency)). |
 | `PATCH /sales/:saleId/workspace` (status-only to `away`) | Any sale-read permission: `orders.view`, `sales.manage`, `repairs.execute`, `kanban.use`, `supplierOrders.view`, or `supplierOrders.manage`. |
 | `PATCH /sales/:saleId/workspace` (repair status/master-only) | `kanban.use` or `orders.manage`. |
 | `PATCH /sales/:saleId/workspace` (other changes) | `orders.manage` or `sales.manage` by sale kind. |
-| `PATCH /sales/:saleId/return-line-item-stock` | `orders.manage` or `inventory.manage`. |
+| `PATCH /sales/:saleId/return-line-item-stock` | `orders.manage` or `inventory.manage`. Body includes `expectedUpdatedAt` (`409` before stock update). |
 
 ### Warehouse Settings
 | Endpoint | Required access |
@@ -180,7 +180,8 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 | --- | --- |
 | Orders: accept client payment to cashbox | `finance.orders.pay` (for repair orders) or `finance.sales.pay` (for sales). Authorized cashbox from `allowedCashboxIds` required for non-owners. |
 | Orders: refund client payment | `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
-| Sales return flows that create finance withdraw transaction | `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
+| `PATCH /sales/:saleId/return-line-item-serials` | `sales.manage` + `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
+| Sales return flows that create finance withdraw transaction (`return`, `return-line-item`, `return-line-item-serials`) | `finance.transactions.withdraw`. Authorized cashbox from `allowedCashboxIds` required for non-owners. |
 | Supplier-order fallback `POST /supplier-orders/:supplierOrderId/issue-without-payment` | `finance.supplierOrders.issueWithoutPayment`. |
 
 ### Allowed Cashboxes Authorization
@@ -204,8 +205,9 @@ All `/api/*` routes except health, login, and invitation flows require a valid B
 ### Sales / Orders
 | Endpoint | Required access |
 | --- | --- |
-| `PATCH /sales/:saleId/favorite` for repair orders | `orders.manage`. |
-| `PATCH /sales/:saleId/favorite` for product sales | `sales.manage`. |
+| `PATCH /sales/:saleId/favorite` for repair orders | `orders.manage` (requires `expectedUpdatedAt`). |
+| `PATCH /sales/:saleId/favorite` for product sales | `sales.manage` (requires `expectedUpdatedAt`). |
+| `DELETE /sales/:saleId` | `orders.manage` / `sales.manage` (requires `{ expectedUpdatedAt }` in body). |
 
 ### Settings
 | Endpoint | Required access |

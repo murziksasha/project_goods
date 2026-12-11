@@ -1,7 +1,10 @@
 import mongoose from 'mongoose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cashbox, FinanceTransaction } from './model';
-import { cancelFinanceTransaction } from './service';
+import {
+  cancelFinanceTransaction,
+  rollbackFinanceTransaction,
+} from './service';
 
 const store = vi.hoisted(() => ({
   cashboxes: new Map<string, any>(),
@@ -286,6 +289,9 @@ describe('cancelFinanceTransaction', () => {
   it.each([
     'Payment for order r000008',
     'Refund for order r000008',
+    'Return for sale r000001: Mouse',
+    'Serial return for sale r000001: Mouse',
+    'Full return for sale r000001',
     'Supplier order payment: SO-1',
     'Оплата за замовлення ПП-77',
   ])('rejects cancelling order-linked transaction note %s', async (note) => {
@@ -294,6 +300,39 @@ describe('cancelFinanceTransaction', () => {
     await expect(cancelFinanceTransaction(transferId)).rejects.toThrow(
       'Order-linked finance transactions cannot be cancelled.',
     );
+  });
+
+  it('rollbackFinanceTransaction internally cancels an order-linked withdraw while preserving public cancel block', async () => {
+    seedTransaction({
+      type: 'withdraw',
+      fromCashbox: fromCashboxId,
+      toCashbox: null,
+      fromSnapshot: { name: 'Main cashbox' },
+      toSnapshot: undefined,
+      note: 'Refund for order r000008',
+    });
+    store.cashboxes.get(fromCashboxId).balances.UAH = 75;
+
+    await expect(cancelFinanceTransaction(transferId)).rejects.toThrow(
+      'Order-linked finance transactions cannot be cancelled.',
+    );
+
+    const rolledBack = await rollbackFinanceTransaction(transferId);
+    const reverseTransaction = [...store.transactions.values()].find(
+      (transaction) => String(transaction.cancelsTransaction) === transferId,
+    );
+
+    expect(rolledBack.status).toBe('cancelled');
+    expect(reverseTransaction).toMatchObject({
+      type: 'deposit',
+      amount: 25,
+      currency: 'UAH',
+      fromCashbox: null,
+      toCashbox: fromCashboxId,
+      isCancellation: true,
+      cancelsTransaction: transferId,
+    });
+    expect(store.cashboxes.get(fromCashboxId).balances.UAH).toBe(100);
   });
 
   it('rejects cancelling reversal transactions', async () => {
