@@ -1628,9 +1628,9 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     sale: Sale,
     updater: SaleWorkspaceUpdater,
     fallback?: string,
-  ) => {
+  ): Promise<boolean> => {
     rememberObservedSale(sale);
-    workspaceQueue.enqueue(sale.id, updater, fallback);
+    return workspaceQueue.enqueue(sale.id, updater, fallback);
   };
 
   const handleKanbanRankChange = async (
@@ -2671,19 +2671,34 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     });
   };
 
-  const replaceLineItem = (
+  const replaceLineItem = async (
     sale: Sale,
     itemId: string,
     itemIndex: number | undefined,
     items: Array<Omit<OrderLineItem, 'id'>>,
-  ) => {
+  ): Promise<boolean> => {
+    if (
+      !isOrderEditableStatus(sale, normalizeOrderStatus(sale.status))
+    ) {
+      onError(t('orders.messages.errors.statusBlocksEdit'));
+      return false;
+    }
     const currentItems = getLineItems(sale);
     const replacedItem =
       currentItems.find((item) => item.id === itemId) ??
       (itemIndex !== undefined ? currentItems[itemIndex] : undefined);
-    if (!replacedItem || items.length === 0) return;
+    if (!replacedItem || items.length === 0) return false;
 
-    queueSaleWorkspaceUpdate(sale, (latest) => {
+    return queueSaleWorkspaceUpdate(sale, (latest) => {
+      if (
+        !isOrderEditableStatus(
+          latest,
+          normalizeOrderStatus(latest.status),
+        )
+      ) {
+        onError(t('orders.messages.errors.statusBlocksEdit'));
+        return null;
+      }
       const latestItems = getLineItems(latest);
       const latestReplacedItem =
         latestItems.find((item) => item.id === itemId) ??
@@ -2726,7 +2741,7 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
     });
   };
 
-  const updateLineItem = (
+  const updateLineItem = async (
     sale: Sale,
     itemId: string,
     itemIndex: number | undefined,
@@ -2748,7 +2763,7 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
         | 'unitCostOverride'
       >
     >,
-  ) => {
+  ): Promise<boolean> => {
     const currentItem =
       getLineItems(sale).find((item) => item.id === itemId) ??
       (itemIndex !== undefined
@@ -2761,19 +2776,24 @@ export const OrdersWorkspace: React.FC<OrdersWorkspaceProps> = ({
       patch.quantity !== 1
     ) {
       onError(t('orders.messages.errors.oneSerialPerLine'));
-      return;
+      return false;
     }
-    const isSerialOnlyPatch =
-      Object.keys(patch).length > 0 &&
-      Object.keys(patch).every((key) => key === 'serialNumbers');
     if (
-      !isSerialOnlyPatch &&
       !isOrderEditableStatus(sale, normalizeOrderStatus(sale.status))
     ) {
       onError(t('orders.messages.errors.statusBlocksEdit'));
-      return;
+      return false;
     }
-    queueSaleWorkspaceUpdate(sale, (latest) => {
+    return queueSaleWorkspaceUpdate(sale, (latest) => {
+      if (
+        !isOrderEditableStatus(
+          latest,
+          normalizeOrderStatus(latest.status),
+        )
+      ) {
+        onError(t('orders.messages.errors.statusBlocksEdit'));
+        return null;
+      }
       const currentItems = getLineItems(latest);
       const latestItem =
         currentItems.find((item) => item.id === itemId) ??

@@ -54,7 +54,7 @@ export type OrderDetailCardProps = {
     itemId: string,
     itemIndex: number | undefined,
     items: Array<Omit<OrderLineItem, 'id'>>,
-  ) => void;
+  ) => Promise<boolean> | void;
   onRemoveLineItem: (
     itemId: string,
     itemIndex?: number,
@@ -80,7 +80,7 @@ export type OrderDetailCardProps = {
         | 'unitCostOverride'
       >
     >,
-  ) => void;
+  ) => Promise<boolean> | void;
   onReturnLineItem: (item: OrderLineItem) => void;
   onOpenRelatedSale: (sale: Sale) => void;
   onAcceptPayment: () => void;
