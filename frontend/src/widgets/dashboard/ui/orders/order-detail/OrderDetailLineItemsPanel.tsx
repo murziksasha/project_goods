@@ -2370,7 +2370,7 @@ export const OrderDetailLineItemsPanel: React.FC<
                       </div>
                       <div
                         key={`${item.id}-qty`}
-                        className={lastRowClass || undefined}
+                        className={`order-line-item-qty-cell${lastRowClass ? ` ${lastRowClass}` : ''}`}
                         data-label={t('orders.detail.lineItems.qty')}
                       >
                         <NumberStepper

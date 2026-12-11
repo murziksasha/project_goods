@@ -342,6 +342,12 @@ Client status localization rule: keep client status values in original English (
 ## Client Devices (Clients goods) Notes
 
 - Endpoints: `GET /client-devices`, `POST /client-devices`, `PUT /client-devices/:deviceId`, `DELETE /client-devices/:deviceId`.
+- `GET /client-devices?query=` matches the whole query phrase against `searchText` (client name, phone, device name, serial, note; empty parts omitted).
+- `POST /client-devices` fills `nameKey` and `searchText` in `pre('validate')`. `nameKey` is the device name trimmed, with internal whitespace collapsed, lowercased.
+- `PUT /client-devices/:deviceId` writes `nameKey` and `searchText` in the same update, from the saved name, client fields, and note. The payload serial stays empty, and `searchText` follows that.
+- `POST /client-devices/merge` rewrites the target `searchText` from the note it saves. It does not change `nameKey`.
+- One-time repair for rows renamed or merged before those writes, and for rows that never received `searchText`: `npm run backfill:client-device-search-text:dry-run --prefix backend`, then `npm run backfill:client-device-search-text --prefix backend`. Dry-run writes nothing. Apply skips same-client `nameKey` collisions and reports their ids.
+- `Create order -> Repair -> Device #1` does not use `?query=` or `searchText`.
 - UI entry points for unbind/remove:
   - `Products & Services -> Clients goods` device modal (`Remove`);
   - `Order card -> Change device` modal (`Unbind`);

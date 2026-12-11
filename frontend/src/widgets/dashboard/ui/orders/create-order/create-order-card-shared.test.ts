@@ -117,4 +117,47 @@ describe('filterActiveDevicesByQuery', () => {
       scoreDeviceQueryMatch(partial, 'НВЧ піч Delfa'),
     );
   });
+
+  it('returns all six Delonghi Magnifica variants with exact match first', () => {
+    const evo = device({
+      id: 'evo',
+      name: 'Кавомашина Delonghi Magnifica Evo',
+    });
+    const magnifica = device({
+      id: 'magnifica',
+      name: 'Кавомашина Delonghi Magnifica',
+    });
+    const sCapuccino = device({
+      id: 's-capuccino',
+      name: 'Кавомашина Delonghi Magnifica S Capuccino',
+    });
+    const s = device({
+      id: 's',
+      name: 'Кавомашина Delonghi Magnifica S',
+    });
+    const start = device({
+      id: 'start',
+      name: 'Кавомашина Delonghi Magnifica Start',
+    });
+    const plus = device({
+      id: 'plus',
+      name: 'Кавомашина Delonghi Magnifica Plus',
+    });
+
+    const result = filterActiveDevicesByQuery(
+      [evo, sCapuccino, s, magnifica, start, plus],
+      'Кавомашина Delonghi Magnifica',
+    );
+
+    expect(result).toHaveLength(6);
+    expect(result[0]?.id).toBe('magnifica');
+    expect(result.map((item) => item.id)).toEqual([
+      'magnifica',
+      'evo',
+      's-capuccino',
+      's',
+      'start',
+      'plus',
+    ]);
+  });
 });
