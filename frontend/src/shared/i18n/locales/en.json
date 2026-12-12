@@ -3100,6 +3100,7 @@
       "filter": "Filter",
       "filterWithCount": "Filter ({{count}})",
       "clearSearch": "Clear search",
+      "searchSubmit": "Search",
       "searchModeAria": "Search by",
       "statusAll": "All"
     },
