@@ -12,6 +12,11 @@ import { HttpError } from '../../shared/lib/errors';
 import { withOptionalMongoSession } from '../../shared/lib/mongo-session';
 import { mergeNotes } from '../shared/merge-notes';
 import { updateSaleWithRetry } from '../sale/atomic-write';
+import {
+  buildClientDeviceNameKey,
+  buildClientDeviceSearchText,
+  classifyClientDeviceSearchFields,
+} from './search-fields';
 
 const normalizeClientDevicePayload = (
   payload: ClientDevicePayload,
@@ -32,8 +37,7 @@ const normalizeClientDevicePayload = (
       : payload.isActive === true ||
         String(payload.isActive).toLowerCase() === 'true',
 });
-const toNameKey = (value: string) =>
-  value.trim().replace(/\s+/g, ' ').toLowerCase();
+const toNameKey = buildClientDeviceNameKey;
 
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -381,8 +385,16 @@ export const updateClientDevice = async (
       clientName: normalized.clientName,
       clientPhone: normalized.clientPhone,
       name: normalized.name,
+      nameKey: buildClientDeviceNameKey(normalized.name),
       serialNumber: normalized.serialNumber,
       note: normalized.note,
+      searchText: buildClientDeviceSearchText({
+        clientName: normalized.clientName,
+        clientPhone: normalized.clientPhone,
+        name: normalized.name,
+        serialNumber: normalized.serialNumber,
+        note: normalized.note,
+      }),
       source: normalized.source,
       isActive: normalized.isActive,
     },
@@ -578,7 +590,16 @@ export const mergeClientDevices = async (
 
     const updatedTarget = await ClientDevice.findByIdAndUpdate(
       targetDeviceId,
-      { note: mergedNote },
+      {
+        note: mergedNote,
+        searchText: buildClientDeviceSearchText({
+          clientName: targetDevice.clientName,
+          clientPhone: targetDevice.clientPhone,
+          name: targetDevice.name,
+          serialNumber: targetDevice.serialNumber,
+          note: mergedNote,
+        }),
+      },
       {
         session: session ?? undefined,
         returnDocument: 'after',
@@ -616,4 +637,20 @@ export const mergeClientDevices = async (
       movedSalesCount: relinkedSalesCount,
     };
   });
+};
+
+/** Recompute name, nameKey, and searchText. Skips same-client nameKey collisions. */
+export const rebuildClientDeviceSearchFields = async () => {
+  const items = await ClientDevice.find({});
+  const classified = classifyClientDeviceSearchFields(items);
+  for (const item of classified.stale) {
+    await item.validate();
+    await item.save();
+  }
+  return {
+    scanned: items.length,
+    updated: classified.stale.length,
+    alreadyConsistent: classified.consistent.length,
+    conflicts: classified.conflicts,
+  };
 };
