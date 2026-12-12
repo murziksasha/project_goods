@@ -34,8 +34,6 @@ import {
 import { PrinterIcon } from '../orders/modals/PrinterIcon';
 import { StatusFilterButtons } from '../status-filter-buttons';
 
-export const WAREHOUSE_SEARCH_COMMIT_MS = 300;
-
 const useCommittedSearchDraft = ({
   query,
   setQuery,
@@ -46,11 +44,9 @@ const useCommittedSearchDraft = ({
   setCurrentPage: Dispatch<SetStateAction<number>>;
 }) => {
   const [draft, setDraft] = useState(query);
+  const [committed, setCommitted] = useState(query);
   const draftRef = useRef(query);
   const committedRef = useRef(query);
-  const timerRef = useRef<ReturnType<typeof window.setTimeout> | null>(
-    null,
-  );
   const setQueryRef = useRef(setQuery);
   const setCurrentPageRef = useRef(setCurrentPage);
 
@@ -59,18 +55,12 @@ const useCommittedSearchDraft = ({
     setCurrentPageRef.current = setCurrentPage;
   }, [setQuery, setCurrentPage]);
 
-  const cancelTimer = () => {
-    if (timerRef.current === null) return;
-    window.clearTimeout(timerRef.current);
-    timerRef.current = null;
-  };
-
   const commitNow = (value: string, forcePageReset: boolean) => {
-    cancelTimer();
     draftRef.current = value;
     setDraft(value);
     const changed = committedRef.current !== value;
     committedRef.current = value;
+    setCommitted(value);
     if (changed) setQueryRef.current(value);
     if (changed || forcePageReset) setCurrentPageRef.current(1);
   };
@@ -78,33 +68,20 @@ const useCommittedSearchDraft = ({
   const onDraftChange = (value: string) => {
     draftRef.current = value;
     setDraft(value);
-    cancelTimer();
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      if (draftRef.current !== value) return;
-      if (committedRef.current === value) return;
-      committedRef.current = value;
-      setQueryRef.current(value);
-      setCurrentPageRef.current(1);
-    }, WAREHOUSE_SEARCH_COMMIT_MS);
   };
 
   useEffect(() => {
     // A query this toolbar just committed matches the ref. Any other value
     // came from outside, so the draft follows it.
     if (query === committedRef.current) return;
-    cancelTimer();
     committedRef.current = query;
     draftRef.current = query;
     setDraft(query);
+    setCommitted(query);
   }, [query]);
 
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
       const pending = draftRef.current;
       if (pending === committedRef.current) return;
       committedRef.current = pending;
@@ -117,7 +94,13 @@ const useCommittedSearchDraft = ({
     commitNow(draftRef.current, forcePageReset);
   };
 
-  return { draft, onDraftChange, commitNow, commitDraft };
+  return {
+    draft,
+    isSearchPending: draft !== committed,
+    onDraftChange,
+    commitNow,
+    commitDraft,
+  };
 };
 
 export interface WarehouseToolbarProps {
@@ -200,7 +183,7 @@ export const WarehouseToolbar: React.FC<WarehouseToolbarProps> = ({
   setCurrentPage,
 }) => {
   const { t } = useTranslation();
-  const { draft, onDraftChange, commitNow, commitDraft } =
+  const { draft, isSearchPending, onDraftChange, commitNow, commitDraft } =
     useCommittedSearchDraft({
       query,
       setQuery,
@@ -433,6 +416,42 @@ export const WarehouseToolbar: React.FC<WarehouseToolbarProps> = ({
               </span>
             ) : null}
           </div>
+          <button
+            type='button'
+            className={
+              isSearchPending
+                ? 'toolbar-square-button warehouse-search-submit warehouse-search-submit-pending'
+                : 'toolbar-square-button warehouse-search-submit'
+            }
+            aria-label={t('warehouse.toolbar.searchSubmit')}
+            onClick={() => {
+              commitDraft(true);
+            }}
+          >
+            <svg
+              className='toolbar-square-button-icon'
+              viewBox='0 0 24 24'
+              aria-hidden='true'
+              focusable='false'
+            >
+              <circle
+                cx='11'
+                cy='11'
+                r='7'
+                fill='none'
+                stroke='currentColor'
+                strokeLinecap='round'
+                strokeWidth='2'
+              />
+              <path
+                d='M20 20l-3.5-3.5'
+                fill='none'
+                stroke='currentColor'
+                strokeLinecap='round'
+                strokeWidth='2'
+              />
+            </svg>
+          </button>
         </div>
       </div>
       {activeTab === 'stock' && showStockStatusChips ? (
