@@ -414,7 +414,9 @@ const buildCardElement = ({
   products?: Product[];
   catalogProducts?: CatalogProduct[];
   clientDevices?: ClientDevice[];
-  onAddLineItem?: (item: Omit<OrderLineItem, 'id'>) => void;
+  onAddLineItem?: (
+    item: Omit<OrderLineItem, 'id'>,
+  ) => Promise<boolean> | void;
   onReplaceLineItem?: (
     itemId: string,
     itemIndex: number | undefined,
@@ -4458,6 +4460,83 @@ describe('OrderDetailCard notes section', () => {
       document.querySelector('.order-detail-note-toggle'),
     ).toHaveAttribute('aria-expanded', 'true');
   });
+
+  it('keeps the note textarea and draft open when saving fails or another note syncs', async () => {
+    const onSaveUserNote = vi
+      .fn<OrderDetailCardProps['onSaveUserNote']>()
+      .mockRejectedValueOnce(new Error('Conflict'))
+      .mockResolvedValueOnce(undefined);
+    const { rerender } = render(
+      buildCardElement({
+        saleOverride: {
+          id: 'sale-1',
+          kind: 'repair',
+          note: 'Type: repair',
+          userNote: '',
+        },
+        onSaveUserNote,
+      }),
+    );
+
+    fireEvent.click(
+      document.querySelector(
+        '.order-detail-note-toggle',
+      ) as HTMLButtonElement,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Edit note' }),
+    );
+    const textarea = screen.getByPlaceholderText(
+      'Add your note...',
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, {
+      target: { value: 'Call before pickup' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save note' }),
+    );
+
+    await waitFor(() => {
+      expect(onSaveUserNote).toHaveBeenCalledWith(
+        'Call before pickup',
+      );
+      expect(
+        screen.getByRole('button', { name: 'Save note' }),
+      ).toBeEnabled();
+    });
+    expect(
+      screen.getByPlaceholderText('Add your note...'),
+    ).toHaveValue('Call before pickup');
+    expect(
+      screen.getByRole('button', { name: 'Cancel' }),
+    ).toBeInTheDocument();
+
+    // Conflict reload from another window must not wipe the unsaved draft.
+    rerender(
+      buildCardElement({
+        saleOverride: {
+          id: 'sale-1',
+          kind: 'repair',
+          note: 'Type: repair',
+          userNote: 'First window note',
+        },
+        onSaveUserNote,
+      }),
+    );
+    expect(
+      screen.getByPlaceholderText('Add your note...'),
+    ).toHaveValue('Call before pickup');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save note' }),
+    );
+    await waitFor(() => {
+      expect(onSaveUserNote).toHaveBeenCalledTimes(2);
+      expect(
+        screen.queryByPlaceholderText('Add your note...'),
+      ).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe('OrderDetailCard unbound serial issue warning', () => {
@@ -4871,5 +4950,116 @@ describe('OrderDetailCard stock label print forms', () => {
     );
     expect(receiptModals.length).toBeGreaterThan(0);
     expect(receiptModals.every((entry) => entry.printForms === null)).toBe(true);
+  });
+});
+
+describe('add service row and failed saves (multi-window)', () => {
+  const diag: OrderLineItem = {
+    id: 'line-diag',
+    kind: 'service',
+    serviceId: 'svc-diag',
+    name: 'Діагностика',
+    price: 250,
+    quantity: 1,
+    warrantyPeriod: 1,
+  };
+  const repairCatalog = {
+    id: 'svc-repair',
+    name: 'Ремонт',
+    price: 1000,
+    salePriceOptions: [900, 750],
+    note: '',
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const addRepairService = async (
+    onAddLineItem: (item: Omit<OrderLineItem, 'id'>) => Promise<boolean>,
+  ) => {
+    getServiceCatalogItemsMock.mockResolvedValue([repairCatalog] as never);
+    renderCard({
+      saleOverride: { kind: 'repair', status: 'new', lineItems: [diag] },
+      lineItems: [diag],
+      onAddLineItem,
+    });
+    const nameInput = screen.getByPlaceholderText('Add service');
+    fireEvent.change(nameInput, { target: { value: 'Ремонт' } });
+    const priceInputs = screen.getAllByLabelText('Price');
+    const entryPrice = priceInputs[priceInputs.length - 1];
+    fireEvent.change(entryPrice, { target: { value: '750' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add service' })[0]);
+    await waitFor(() => expect(onAddLineItem).toHaveBeenCalledTimes(1));
+    return { nameInput, entryPrice };
+  };
+
+  it('keeps the typed service and price when the save fails (e.g. 409)', async () => {
+    const onAddLineItem = vi.fn(async () => false);
+    const { nameInput, entryPrice } = await addRepairService(onAddLineItem);
+
+    expect(onAddLineItem).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'service', name: 'Ремонт', price: 750 }),
+    );
+    await waitFor(() => expect(nameInput).toHaveValue('Ремонт'));
+    expect(entryPrice).toHaveValue('750');
+  });
+
+  it('clears the add row after a successful save', async () => {
+    const onAddLineItem = vi.fn(async () => true);
+    const { nameInput } = await addRepairService(onAddLineItem);
+
+    await waitFor(() => expect(nameInput).toHaveValue(''));
+  });
+});
+
+describe('serial quick-add from a stock suggestion (multi-window)', () => {
+  const pickSerialSuggestion = async (
+    onAddLineItem: (item: Omit<OrderLineItem, 'id'>) => Promise<boolean>,
+  ) => {
+    renderCard({ catalogProducts: [], onAddLineItem });
+    const searchInput = screen.getByPlaceholderText(PRODUCT_SEARCH_PLACEHOLDER);
+    fireEvent.change(searchInput, { target: { value: 'S000003' } });
+    await waitFor(() => {
+      expect(screen.getByText('TerraE 30E INR18650 2900mAh')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('TerraE 30E INR18650 2900mAh'));
+    await waitFor(() => expect(onAddLineItem).toHaveBeenCalledTimes(1));
+    return searchInput;
+  };
+
+  it('keeps the typed search when the save fails (e.g. 409)', async () => {
+    const onAddLineItem = vi.fn(async () => false);
+    const searchInput = await pickSerialSuggestion(onAddLineItem);
+
+    expect(onAddLineItem).toHaveBeenCalledWith(
+      expect.objectContaining({ serialNumbers: ['S000003'] }),
+    );
+    await waitFor(() => expect(searchInput).toHaveValue('S000003'));
+  });
+
+  it('clears the row only after a successful save', async () => {
+    const onAddLineItem = vi.fn(async () => true);
+    const searchInput = await pickSerialSuggestion(onAddLineItem);
+
+    await waitFor(() => expect(searchInput).toHaveValue(''));
+  });
+
+  it('ignores repeat clicks while the add is still saving', async () => {
+    let resolveSave: (value: boolean) => void = () => undefined;
+    const onAddLineItem = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const searchInput = await pickSerialSuggestion(onAddLineItem);
+    expect(searchInput).toHaveValue('S000003');
+
+    fireEvent.click(screen.getByText('TerraE 30E INR18650 2900mAh'));
+    expect(onAddLineItem).toHaveBeenCalledTimes(1);
+
+    resolveSave(true);
+    await waitFor(() => expect(searchInput).toHaveValue(''));
+    expect(onAddLineItem).toHaveBeenCalledTimes(1);
   });
 });

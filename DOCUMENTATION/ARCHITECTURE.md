@@ -75,7 +75,7 @@ Frontend использует слоистую структуру, близку�
 
 Метка версии frontend-сборки (короткий git SHA + время сборки) показывается в левом сайдбаре под пунктом Settings только для авторизованных пользователей. Значения вшиваются при старте Vite / `vite build`; в Docker `GIT_SHA` передаётся через `npm run docker:up`. Подробности: [BUILD_VERSION_SPEC.md](./BUILD_VERSION_SPEC.md).
 
-На вкладке заказов номер заказа и серийный номер устройства — точки входа в карточку заказа. Карточка показывает основную информацию, live feed (`timeline`), услуги, оплату и заметки. **Статус ремонта/продажи**, **timeline**, **paidAmount** и **paymentHistory** хранятся в MongoDB на документе `Sale` (не в localStorage). Optimistic concurrency: `expectedUpdatedAt` → 409 при конфликте.
+На вкладке заказов номер заказа и серийный номер устройства — точки входа в карточку заказа. Карточка показывает основную информацию, live feed (`timeline`), услуги, оплату и заметки. **Статус ремонта/продажи**, **timeline**, **paidAmount** и **paymentHistory** хранятся в MongoDB на документе `Sale` (не в localStorage). Optimistic concurrency: `expectedUpdatedAt` → 409 при конфликте; записи `Sale` атомарные (`findOneAndUpdate({ _id, updatedAt })`), `timeline` / `paymentHistory` — append-only (`$push`), live feed комментарии не перезаписывают историю. Правила: [STATE_MANAGEMENT.md → Sale write concurrency](./STATE_MANAGEMENT.md#sale-write-concurrency).
 
 Прием оплаты через finance API (`deposit`/`refund`) пишет в кассу и обновляет `paidAmount` / `paymentHistory` заказа. localStorage на orders UI используется только для UI-preferences (фильтры, колонки, свёрнутые секции), не для бизнес-статусов.
 

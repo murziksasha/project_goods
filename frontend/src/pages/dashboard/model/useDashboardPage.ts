@@ -401,7 +401,13 @@ export const useDashboardPage = (
     },
   });
   const deleteSaleMutation = useMutation({
-    mutationFn: deleteSale,
+    mutationFn: ({
+      saleId,
+      expectedUpdatedAt,
+    }: {
+      saleId: string;
+      expectedUpdatedAt: string;
+    }) => deleteSale(saleId, { expectedUpdatedAt }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.sales,
@@ -832,8 +838,8 @@ export const useDashboardPage = (
       archiveProductMutation.mutateAsync(productId),
     mutateDeleteProduct: async (productId) =>
       deleteProductMutation.mutateAsync(productId),
-    mutateDeleteSale: async (saleId) =>
-      deleteSaleMutation.mutateAsync(saleId),
+    mutateDeleteSale: async (saleId, expectedUpdatedAt) =>
+      deleteSaleMutation.mutateAsync({ saleId, expectedUpdatedAt }),
     mutateCreateService: async (payload) =>
       createServiceMutation.mutateAsync(payload),
     mutateUpdateService: async (serviceId, payload) =>

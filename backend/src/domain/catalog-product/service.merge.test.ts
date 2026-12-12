@@ -152,8 +152,8 @@ describe('mergeCatalogProducts', () => {
     } as never);
 
     const saleFindByIdAndUpdate = vi
-      .spyOn(Sale, 'findByIdAndUpdate')
-      .mockResolvedValue({} as never);
+      .spyOn(Sale, 'findOneAndUpdate')
+      .mockReturnValue(leanResult({}) as never);
     const catalogFindByIdAndDelete = vi
       .spyOn(CatalogProduct, 'findByIdAndDelete')
       .mockReturnValue(leanResult(source) as never);
@@ -181,8 +181,8 @@ describe('mergeCatalogProducts', () => {
 
     // 3. Sale updated
     expect(saleFindByIdAndUpdate).toHaveBeenCalledWith(
-      'sale-1',
-      {
+      { _id: 'sale-1' },
+      { $set: {
         productSnapshot: {
           article: 'CBL-01',
           name: 'USB-C Cable 1m',
@@ -197,7 +197,7 @@ describe('mergeCatalogProducts', () => {
             quantity: 2,
           },
         ],
-      },
+      } },
       expect.anything(),
     );
 

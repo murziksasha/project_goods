@@ -12,7 +12,7 @@ Related: [ARCHITECTURE.md](./ARCHITECTURE.md) · [API.md](./API.md) · [BROWSER_
 - Polling is visibility-aware (15s on the active orders/stock/clients surface, including the Kanban orders tab; paused when the tab is hidden).
 - `GET /api/events/stream` (SSE) invalidates matching query keys after mutations so other LAN users refresh without a full reload.
 - UI shows `Last sync` time in topbar.
-- Optimistic concurrency: `409` reloads latest data and asks the user to retry.
+- Optimistic concurrency: `409` reloads latest data and asks the user to retry. Sale writes are atomic and history is append-only: [Sale write concurrency](#sale-write-concurrency).
 
 ## Goal
 
@@ -141,6 +141,35 @@ For any mutation that can affect shared screens (orders, sales, stock, client de
 - A cached employee snapshot must **not** keep the workspace open on `401`. Snapshots are only for **network/timeout** failures so a brief offline blip does not kick the user out.
 - `403` is permission denied, not session expiry, and must not clear the token.
 - The user-facing message should explain that the session ended and that a new login is required.
+
+## Sale write concurrency
+
+Applies to every write of a Sale document (order/sale card, payment, refund, return, cost edits, kit, user note, master, kanban rank, background rename/merge propagation). Code: `backend/src/domain/sale/atomic-write.ts`.
+
+1. **Atomic version check.** All 11 existing-Sale mutation routes (`PUT /sales/:id`, `workspace`, `costs`, `payment`, `refund`, `return-line-item`, `return-line-item-serials`, `return-line-item-stock`, `return`, `favorite`, `DELETE /sales/:id`) require non-empty `expectedUpdatedAt` via `requireSaleVersion` (`400 expectedUpdatedAt is required.` when omitted/blank, `409` via `assertNotStale` when stale), then write atomically with `findOneAndUpdate({ _id, updatedAt })` (or `findOneAndDelete({ _id, updatedAt })` for delete, rolling back restored stock on a 409 miss). A read-check followed by an unconditional `findByIdAndUpdate` is not allowed for Sale: it lets a stale window silently overwrite newer data (lost update). `POST /sales` does not require `expectedUpdatedAt`.
+2. **Write only what was sent.** `PATCH /sales/:id/workspace` builds `$set` only from fields present in the payload (or changed by a status/kind transition, such as cost snapshots on close). A patch without `lineItems` never rewrites `lineItems` from the server snapshot; an unchanged `status` is not rewritten.
+3. **Append-only history.** `timeline` (live feed / order history), `paymentHistory` and `returnEvents` are never replaced. New entries are added with `$push` (`$position: 0`, newest first). If a client sends a full array (legacy `[new, ...old]`) or a stripped/compact copy, the server appends only entries whose `id` is not stored yet; stored entries are never removed or edited.
+4. **Live feed comments.** A workspace patch that only adds manual timeline entries (`kind === 'manual'` in `isManualCommentWorkspacePatch`) still requires a present `expectedUpdatedAt` (`400` if omitted/invalid) before entering `$push`, then appends without timestamp comparison so comments sent at the same time from several windows are all kept and never return 409. Changing `userNote` or adding any `system` (non-`manual`) timeline entry does not use this path and is version-checked. The frontend sends `{ timeline: [newEntry], expectedUpdatedAt }`, nothing else.
+5. **Money flows.** `PATCH /sales/:id/payment`, `/refund`, `/costs`, `/return-line-item`, `/return-line-item-serials`, `/return-line-item-stock`, and `/return` require `expectedUpdatedAt` (`requireSaleVersion`) **before** any warehouse stock movement or finance transaction is booked. Payment/refund/return writes are still version-guarded; non-financial concurrent updates may rebase on the fresh version, while conflicting financial/status/line-item changes fail with 409. If the `Sale` write fails after creating a cashbox transaction (such as a `409` between steps or DB error), the service automatically invokes internal `rollbackFinanceTransaction` to reverse that cashbox transaction before rolling back stock deltas and rethrowing the original error. If that reversal itself fails, the original Sale error is still returned, stock is still rolled back, and the server logs the finance transaction id with the note that the cashbox movement remains and must be reconciled manually.
+6. **Background propagation** (client device / catalog product / service rename and merge) rebuilds each sale's update from the freshest document and retries on version conflicts.
+
+### Frontend rules (multi-window)
+
+- SSE `/sales` events invalidate `queryKeys.sales` **and** `['saleDetail']`, so order cards open in other windows reload.
+- `useSaleDetail` / `useSaleByIdQuery` and `replaceSaleInState` never replace a cached card with an older `updatedAt` (a GET started before a save cannot undo the save). A compact list row (no timeline) with the same version keeps the card's live feed.
+- On 409 from `workspaceQueue`, `onError` (`handleWorkspaceUpdateError`) and `persistSaleWorkspace` `await reloadSaleAfterConflict(saleId)` inside the per-`saleId` queue chain so subsequent queued actions (`Remove`, line edits, etc.) run only after fresh `updatedAt` is in `latestSalesRef` and `dashboard.actions.errors.optimisticConflict` is shown.
+- On 409 in `PaymentModal` / `RefundModal`, `reloadSaleAfterConflict` updates the card and keeps the modal open with the fresh `Sale` (preserving entered refund/payment inputs) so the next submit sends the fresh `expectedUpdatedAt`. Return modals (`ReturnLineItemModal`, `ReturnSerialLineModal`, `ReturnSaleModal`) reload on 409 and close.
+- Workspace payloads carry only **new** timeline entries (`timeline: [entry]`); they never rebuild `[entry, ...sale.timeline]` from a possibly stale or compact copy.
+- Every add path in the line-items panel (the add row via **Add** / Enter, and the quick add of a serialized stock unit picked from a product suggestion) waits for the save: the input is cleared only after a successful save (`onAddLineItem` resolves `true`); on failure or 409 the typed name / price / search stay in the row; repeat clicks or Enter while the add is still saving are ignored (no duplicate lines).
+
+### Manual check with two windows
+
+1. Open the same repair order in windows A and B.
+2. In A add a service (for example `Ремонт 750`); in B, without reloading, change the user note or the kit.
+3. Expected: B gets the conflict message and reloads; `Ремонт` stays in both windows and on the server after reopening.
+4. Send live feed comments from A and B at the same time: both stay in the feed after reload.
+5. Accept a payment or refund in B after A changed the line items: B gets 409, no cashbox transaction is created (and any mid-flight tx is automatically rolled back if Sale write fails), and the card + modal reload fresh state.
+6. Run a line-item serial/stock return or full sale return in B from a stale card after A changed the sale: B gets 409 (and closes the return modal), stock quantity stays unchanged, no net `client_refund` transaction remains, and the card reloads.
 
 ## Multi-tab session and live updates (2026-08-29)
 

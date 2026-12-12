@@ -12,7 +12,7 @@ import {
 import { normalizeSalePayload } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import type { SalePayload } from '../shared/types';
-import { assertNotStale, HttpError } from '../../shared/lib/errors';
+import { HttpError } from '../../shared/lib/errors';
 import { withOptionalMongoSession } from '../../shared/lib/mongo-session';
 import {
   getStockDeltas,
@@ -26,6 +26,14 @@ import {
   assertSerializedLineItemsAreAtomic,
 } from './validators';
 import { attachServiceCatalogIds } from '../service-catalog/service';
+import {
+  assertSaleVersionPresent,
+  getNewTimelineEntries,
+  requireSaleVersion,
+  SALE_CONFLICT_MESSAGE,
+  updateSaleAtomically,
+} from './atomic-write';
+import { isManualCommentWorkspacePatch } from './workspace-permissions';
 import type { EmployeeDocument } from '../employee/model';
 import { employeeHasPermission } from '../auth/service';
 import {
@@ -73,10 +81,9 @@ export const updateSale = async (
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
-  assertNotStale(
+  requireSaleVersion(
     payloadInput.expectedUpdatedAt,
     existingSale.updatedAt,
-    'Sale',
   );
 
   const [client, product, manager, master, issuedBy] =
@@ -240,70 +247,84 @@ export const updateSale = async (
     try {
       await applyStockDeltas(stockDeltas, session);
       stockDeltasApplied = true;
-      const updatedSale = await Sale.findByIdAndUpdate(
-        saleId,
-        {
-          saleDate: payload.saleDate,
-          client: client._id,
-          product: product?._id ?? existingSale.product ?? null,
-          manager: manager?._id ?? null,
-          master: master?._id ?? null,
-          issuedBy: issuedBy?._id ?? existingSale.issuedBy ?? null,
-          quantity: payload.quantity,
-          salePrice: payload.salePrice,
-          kind: normalizedKind,
-          status: nextStatus,
-          paidAmount: payload.paidAmount || 0,
-          note: payload.note,
-          userNote: payload.userNote,
-          kit:
-            payloadInput.kit === undefined
-              ? (existingSale.kit ?? [])
-              : payload.kit,
-          timeline: payload.timeline ?? existingSale.timeline ?? [],
-          paymentHistory:
-            payload.paymentHistory ??
-            existingSale.paymentHistory ??
-            [],
-          lineItems: preparedCosts.lineItems,
-          firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
-          completedAt: nextCompletedAt,
-          statusTransitions: nextStatusTransitions,
-          discount: normalizeDiscount(payload.discount),
-          productSnapshot: {
-            article:
-              product?.article ||
-              existingSale.productSnapshot?.article ||
-              (normalizedKind === 'sale' ? 'SALE' : 'REPAIR'),
-            name:
-              payload.deviceName ||
-              product?.name ||
-              catalogProduct?.name ||
-              nextPrimaryLineItemName ||
-              existingSale.productSnapshot?.name ||
-              (normalizedKind === 'sale' ? 'Sale' : 'Repair'),
-            serialNumber:
-              payload.serialNumber ||
-              product?.serialNumber ||
-              existingSale.productSnapshot?.serialNumber ||
-              '',
-          },
-          clientSnapshot: buildClientSnapshot(
-            client,
-            clientVisitCount,
-          ),
-          managerSnapshot: manager
-            ? { name: manager.name, role: manager.role }
-            : undefined,
-          masterSnapshot: master
-            ? { name: master.name, role: master.role }
-            : existingSale.masterSnapshot,
-          issuedBySnapshot: issuedBy
-            ? { name: issuedBy.name, role: issuedBy.role }
-            : existingSale.issuedBySnapshot,
+      const fullSet: Record<string, unknown> = {
+        saleDate: payload.saleDate,
+        client: client._id,
+        product: product?._id ?? existingSale.product ?? null,
+        manager: manager?._id ?? null,
+        master: master?._id ?? null,
+        issuedBy: issuedBy?._id ?? existingSale.issuedBy ?? null,
+        quantity: payload.quantity,
+        salePrice: payload.salePrice,
+        kind: normalizedKind,
+        status: nextStatus,
+        paidAmount: payload.paidAmount || 0,
+        note: payload.note,
+        userNote: payload.userNote,
+        kit:
+          payloadInput.kit === undefined
+            ? (existingSale.kit ?? [])
+            : payload.kit,
+        lineItems: preparedCosts.lineItems,
+        firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
+        completedAt: nextCompletedAt,
+        statusTransitions: nextStatusTransitions,
+        discount: normalizeDiscount(payload.discount),
+        productSnapshot: {
+          article:
+            product?.article ||
+            existingSale.productSnapshot?.article ||
+            (normalizedKind === 'sale' ? 'SALE' : 'REPAIR'),
+          name:
+            payload.deviceName ||
+            product?.name ||
+            catalogProduct?.name ||
+            nextPrimaryLineItemName ||
+            existingSale.productSnapshot?.name ||
+            (normalizedKind === 'sale' ? 'Sale' : 'Repair'),
+          serialNumber:
+            payload.serialNumber ||
+            product?.serialNumber ||
+            existingSale.productSnapshot?.serialNumber ||
+            '',
         },
-        { returnDocument: 'after', runValidators: true, session },
-      ).lean<SaleDocument | null>();
+        clientSnapshot: buildClientSnapshot(
+          client,
+          clientVisitCount,
+        ),
+        managerSnapshot: manager
+          ? { name: manager.name, role: manager.role }
+          : undefined,
+        masterSnapshot: master
+          ? { name: master.name, role: master.role }
+          : existingSale.masterSnapshot,
+        issuedBySnapshot: issuedBy
+          ? { name: issuedBy.name, role: issuedBy.role }
+          : existingSale.issuedBySnapshot,
+      };
+      const updatedSale = await updateSaleAtomically({
+        saleId,
+        expectedUpdatedAt: existingSale.updatedAt,
+        update: {
+          set: fullSet,
+          unset: Object.entries(fullSet)
+            .filter(([, value]) => value === undefined)
+            .map(([key]) => key),
+          prepend: {
+            timeline: getNewTimelineEntries(
+              existingSale.timeline,
+              Array.isArray(payloadInput.timeline) ? payload.timeline : [],
+            ),
+            paymentHistory: getNewTimelineEntries(
+              existingSale.paymentHistory,
+              Array.isArray(payloadInput.paymentHistory)
+                ? payload.paymentHistory
+                : [],
+            ),
+          },
+        },
+        session,
+      });
 
       if (!updatedSale) {
         throw new HttpError(404, 'Sale not found.');
@@ -363,10 +384,30 @@ export const updateSaleWorkspace = async (
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
-  assertNotStale(
+  const appendedTimeline = getNewTimelineEntries(
+    existingSale.timeline,
+    Array.isArray(payloadInput.timeline) ? payload.timeline : [],
+  );
+  if (
+    appendedTimeline.length > 0 &&
+    isManualCommentWorkspacePatch(existingSale, payloadInput)
+  ) {
+    assertSaleVersionPresent(payloadInput.expectedUpdatedAt);
+    // Live feed comment: append-only, no version check, never rewrites history.
+    const updatedSale = await updateSaleAtomically({
+      saleId,
+      expectedUpdatedAt: null,
+      update: { prepend: { timeline: appendedTimeline } },
+    });
+    return formatSale(updatedSale, {
+      includeCosts: actor
+        ? employeeHasPermission(actor, 'finance.view')
+        : true,
+    });
+  }
+  requireSaleVersion(
     payloadInput.expectedUpdatedAt,
     existingSale.updatedAt,
-    'Sale',
   );
 
   const nextKind =
@@ -392,16 +433,12 @@ export const updateSaleWorkspace = async (
     payloadInput.kit === undefined
       ? (existingSale.kit ?? [])
       : payload.kit;
-  const nextTimeline =
-    Array.isArray(payloadInput.timeline) &&
-    payload.timeline.length > 0
-      ? payload.timeline
-      : (existingSale.timeline ?? []);
-  const nextPaymentHistory =
-    Array.isArray(payloadInput.paymentHistory) &&
-    payload.paymentHistory.length >= 0
+  const appendedPaymentHistory = getNewTimelineEntries(
+    existingSale.paymentHistory,
+    Array.isArray(payloadInput.paymentHistory)
       ? payload.paymentHistory
-      : (existingSale.paymentHistory ?? []);
+      : [],
+  );
   const lineItemsProvided = Array.isArray(payloadInput.lineItems);
   const nextLineItems = lineItemsProvided
     ? payload.lineItems
@@ -551,54 +588,99 @@ export const updateSaleWorkspace = async (
       await applyStockDeltas(stockDeltas, session);
       stockDeltasApplied = true;
 
-      const updatedSale = await Sale.findByIdAndUpdate(
+      const hasKanbanRankUpdate =
+        (payloadInput as { kanbanRank?: unknown }).kanbanRank !==
+        undefined;
+      const hasDeviceUpdate =
+        payloadInput.deviceName !== undefined ||
+        payloadInput.serialNumber !== undefined;
+      const isChanged = (left: unknown, right: unknown) =>
+        JSON.stringify(left ?? null) !== JSON.stringify(right ?? null);
+      // Line items are written only when the client sent them, or when a
+      // status/kind transition re-prepared their cost snapshots. A patch that
+      // does not mention lineItems never rewrites them from the snapshot.
+      const statusOrKindChanged =
+        nextStatus !== existingSale.status || nextKind !== existingSale.kind;
+      const shouldWriteLineItems =
+        lineItemsProvided ||
+        (statusOrKindChanged &&
+          isChanged(existingSale.lineItems ?? [], preparedCosts.lineItems));
+      const set: Record<string, unknown> = {
+        ...(nextKind !== existingSale.kind ? { kind: nextKind } : {}),
+        ...(nextStatus !== existingSale.status ? { status: nextStatus } : {}),
+        ...(payloadInput.paidAmount !== undefined
+          ? { paidAmount: nextPaidAmount }
+          : {}),
+        ...(hasMasterUpdate
+          ? {
+              master: master?._id ?? null,
+              masterSnapshot: master
+                ? { name: master.name, role: master.role }
+                : null,
+            }
+          : {}),
+        ...(hasIssuedByUpdate
+          ? {
+              issuedBy: issuedBy?._id ?? null,
+              issuedBySnapshot: issuedBy
+                ? { name: issuedBy.name, role: issuedBy.role }
+                : null,
+            }
+          : {}),
+        ...(shouldWriteLineItems
+          ? { lineItems: preparedCosts.lineItems }
+          : {}),
+        ...(isChanged(
+          existingWorkspaceAny.firstStockCommittedAt,
+          preparedCosts.firstStockCommittedAt,
+        )
+          ? { firstStockCommittedAt: preparedCosts.firstStockCommittedAt }
+          : {}),
+        ...(isChanged(existingWorkspaceAny.completedAt, nextCompletedAt)
+          ? { completedAt: nextCompletedAt }
+          : {}),
+        ...(isChanged(
+          existingWorkspaceAny.statusTransitions ?? [],
+          nextStatusTransitions,
+        )
+          ? { statusTransitions: nextStatusTransitions }
+          : {}),
+        ...(payloadInput.discount !== undefined
+          ? { discount: nextDiscount }
+          : {}),
+        ...(hasUserNoteUpdate ? { userNote: nextUserNote } : {}),
+        ...(payloadInput.kit !== undefined ? { kit: nextKit } : {}),
+        ...(hasDeviceUpdate
+          ? {
+              productSnapshot: {
+                article: existingSale.productSnapshot?.article ?? '',
+                name:
+                  nextDeviceName ||
+                  existingSale.productSnapshot?.name ||
+                  '',
+                serialNumber: nextSerialNumber ?? '',
+              },
+            }
+          : {}),
+        ...(hasKanbanRankUpdate
+          ? {
+              kanbanRank: (payload as unknown as { kanbanRank?: number })
+                .kanbanRank,
+            }
+          : {}),
+      };
+      const updatedSale = await updateSaleAtomically({
         saleId,
-        {
-          kind: nextKind,
-          status: nextStatus,
-          paidAmount: nextPaidAmount,
-          master: hasMasterUpdate
-            ? (master?._id ?? null)
-            : (existingSale.master ?? null),
-          issuedBy: hasIssuedByUpdate
-            ? (issuedBy?._id ?? null)
-            : (existingSale.issuedBy ?? null),
-          timeline: nextTimeline,
-          paymentHistory: nextPaymentHistory,
-          lineItems: preparedCosts.lineItems,
-          firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
-          completedAt: nextCompletedAt,
-          statusTransitions: nextStatusTransitions,
-          discount: nextDiscount,
-          userNote: nextUserNote,
-          kit: nextKit,
-          productSnapshot: {
-            article: existingSale.productSnapshot?.article ?? '',
-            name:
-              nextDeviceName ||
-              existingSale.productSnapshot?.name ||
-              '',
-            serialNumber: nextSerialNumber ?? '',
+        expectedUpdatedAt: existingSale.updatedAt,
+        update: {
+          set,
+          prepend: {
+            timeline: appendedTimeline,
+            paymentHistory: appendedPaymentHistory,
           },
-          masterSnapshot: hasMasterUpdate
-            ? master
-              ? { name: master.name, role: master.role }
-              : undefined
-            : existingSale.masterSnapshot,
-          issuedBySnapshot: hasIssuedByUpdate
-            ? issuedBy
-              ? { name: issuedBy.name, role: issuedBy.role }
-              : undefined
-            : existingSale.issuedBySnapshot,
-          kanbanRank:
-            (payloadInput as { kanbanRank?: unknown }).kanbanRank !==
-            undefined
-              ? (payload as unknown as { kanbanRank?: number })
-                  .kanbanRank
-              : existingSale.kanbanRank,
         },
-        { returnDocument: 'after', runValidators: true, session },
-      ).lean<SaleDocument | null>();
+        session,
+      });
 
       if (!updatedSale) {
         throw new HttpError(404, 'Sale not found.');
@@ -633,7 +715,10 @@ export const updateSaleWorkspace = async (
   return result.sale;
 };
 
-export const deleteSale = async (saleId: string) => {
+export const deleteSale = async (
+  saleId: string,
+  payload: { expectedUpdatedAt?: unknown } = {},
+) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
 
   const existingSale = await Sale.findById(
@@ -642,6 +727,7 @@ export const deleteSale = async (saleId: string) => {
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, existingSale.updatedAt);
 
   const lineItems = existingSale.lineItems?.length
     ? existingSale.lineItems
@@ -670,7 +756,17 @@ export const deleteSale = async (saleId: string) => {
     try {
       await applyStockDeltas(stockDeltas, session);
       stockDeltasApplied = true;
-      await Sale.findByIdAndDelete(saleId, { session });
+      const deletedSale = await Sale.findOneAndDelete(
+        { _id: saleId, updatedAt: existingSale.updatedAt },
+        { session },
+      );
+      if (!deletedSale) {
+        const exists = await Sale.exists({ _id: saleId });
+        if (!exists) {
+          throw new HttpError(404, 'Sale not found.');
+        }
+        throw new HttpError(409, SALE_CONFLICT_MESSAGE);
+      }
     } catch (error) {
       if (stockDeltasApplied && !session) {
         await applyStockDeltas(

@@ -199,7 +199,10 @@ export const createFinanceTransaction = async (
 };
 
 
-export const cancelFinanceTransaction = async (transactionId: string) => {
+const runCancelFinanceTransaction = async (
+  transactionId: string,
+  options: { allowOrderLinked?: boolean } = {},
+) => {
   return withOptionalFinanceSession(async (session) => {
     isValidObjectIdOrThrow(transactionId, 'transactionId');
 
@@ -232,7 +235,10 @@ export const cancelFinanceTransaction = async (transactionId: string) => {
     if (transaction.isCancellation || transaction.cancelsTransaction) {
       throw new HttpError(400, 'Cancellation transactions cannot be cancelled.');
     }
-    if (isOrderLinkedFinanceTransactionNote(transaction.note)) {
+    if (
+      !options.allowOrderLinked &&
+      isOrderLinkedFinanceTransactionNote(transaction.note)
+    ) {
       throw new HttpError(400, 'Order-linked finance transactions cannot be cancelled.');
     }
     if (
@@ -429,6 +435,12 @@ export const cancelFinanceTransaction = async (transactionId: string) => {
     }
   });
 };
+
+export const cancelFinanceTransaction = async (transactionId: string) =>
+  runCancelFinanceTransaction(transactionId);
+
+export const rollbackFinanceTransaction = async (transactionId: string) =>
+  runCancelFinanceTransaction(transactionId, { allowOrderLinked: true });
 
 
 export const updateFinanceTransactionNote = async (

@@ -4,6 +4,11 @@ import { formatSale } from '../../shared/lib/formatters';
 import { toNumber } from '../../shared/lib/parsers';
 import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import { createFinanceTransaction } from '../finance/service';
+import { rollbackBookedFinanceTransaction } from './finance-rollback';
+import {
+  requireSaleVersion,
+  updateSaleAtomicallyWithRebase,
+} from './atomic-write';
 import { HttpError } from '../../shared/lib/errors';
 import {
   assertEmployeeCanTransactWithCashbox,
@@ -125,6 +130,7 @@ export const acceptSalePayment = async (
     targetStatus?: unknown;
     author?: unknown;
     issuedById?: unknown;
+    expectedUpdatedAt?: unknown;
   },
   actor?: EmployeeCashboxActor | null,
 ) => {
@@ -134,6 +140,8 @@ export const acceptSalePayment = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  // Reject payments started from a stale card before any money is booked.
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
 
   const action = normalizePaymentAction(payload.action);
   const targetStatus = normalizePaymentTargetStatus(payload.targetStatus);
@@ -195,10 +203,8 @@ export const acceptSalePayment = async (
       ? await resolveActiveEmployee(issuedById, 'issuedById')
       : null;
 
-  let nextPaymentHistory = (sale.paymentHistory ??
-    []) as unknown as SalePaymentHistoryEntryValue[];
-  let nextTimeline = (sale.timeline ??
-    []) as unknown as SaleTimelineEntryValue[];
+  const newPaymentHistory: SalePaymentHistoryEntryValue[] = [];
+  let newTimeline: SaleTimelineEntryValue[] = [];
 
   assertWorkspaceState(
     sale.kind,
@@ -211,19 +217,22 @@ export const acceptSalePayment = async (
   const stockDeltas = getPaymentStockDeltas(sale, nextStatus, lineItems);
   await assertStockDeltasAvailable(stockDeltas);
 
-  if (action !== 'issueWithoutPayment') {
-    const cashboxId = String(payload.cashboxId ?? '').trim();
-    const transaction = await createFinanceTransaction({
-      type: 'deposit',
-      amount: String(amount),
-      currency: 'UAH',
-      toCashboxId: cashboxId,
-      note: `Payment for order ${sale.recordNumber ?? sale._id.toString()}`,
-      category: 'client_payment',
-    });
-    const cashboxName = transaction.toCashbox?.name ?? 'Cashbox';
-    nextPaymentHistory = [
-      {
+  let transactionId: string | null = null;
+  let stockDeltasApplied = false;
+  try {
+    if (action !== 'issueWithoutPayment') {
+      const cashboxId = String(payload.cashboxId ?? '').trim();
+      const transaction = await createFinanceTransaction({
+        type: 'deposit',
+        amount: String(amount),
+        currency: 'UAH',
+        toCashboxId: cashboxId,
+        note: `Payment for order ${sale.recordNumber ?? sale._id.toString()}`,
+        category: 'client_payment',
+      });
+      transactionId = transaction.id ?? null;
+      const cashboxName = transaction.toCashbox?.name ?? 'Cashbox';
+      newPaymentHistory.unshift({
         id: randomUUID(),
         type: 'deposit' as const,
         paymentMethod,
@@ -232,95 +241,93 @@ export const acceptSalePayment = async (
         cashboxName,
         author,
         createdAt,
-      },
-      ...nextPaymentHistory,
-    ];
-    nextTimeline = [
-      {
-        id: randomUUID(),
-        kind: 'system',
-        author,
-        message: `${author} accepted ${amount} UAH to ${cashboxName} (${paymentMethod}).`,
-        createdAt,
-      },
-      ...nextTimeline,
-    ];
-  }
+      });
+      newTimeline = [
+        {
+          id: randomUUID(),
+          kind: 'system',
+          author,
+          message: `${author} accepted ${amount} UAH to ${cashboxName} (${paymentMethod}).`,
+          createdAt,
+        },
+        ...newTimeline,
+      ];
+    }
 
-  if (nextStatus !== sale.status) {
-    nextTimeline = [
-      {
-        id: randomUUID(),
-        kind: 'system',
-        author,
-        message: `${author} changed status to "${nextStatus}".`,
-        createdAt,
-      },
-      ...nextTimeline,
-    ];
-  }
+    if (nextStatus !== sale.status) {
+      newTimeline = [
+        {
+          id: randomUUID(),
+          kind: 'system',
+          author,
+          message: `${author} changed status to "${nextStatus}".`,
+          createdAt,
+        },
+        ...newTimeline,
+      ];
+    }
 
-  const saleAny = sale as unknown as {
-    firstStockCommittedAt?: Date | null;
-    completedAt?: Date | null;
-    statusTransitions?: StatusTransitionValue[];
-  };
-  const costEmployee = toCostingEmployee(actor);
-  const preparedCosts = await prepareLineItemsWithCostSnapshots({
-    kind: sale.kind,
-    nextStatus,
-    existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
-    incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
-    existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
-    employee: costEmployee,
-    now: createdAt,
-    canOverrideCosts: true,
-  });
-  const nextStatusTransitions = buildNextStatusTransitions({
-    existingTransitions: saleAny.statusTransitions ?? [],
-    fromStatus: sale.status ?? null,
-    toStatus: nextStatus,
-    employee: costEmployee,
-    now: createdAt,
-  });
-  const nextCompletedAt =
-    saleAny.completedAt ??
-    (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
-      ? createdAt
-      : null);
+    const saleAny = sale as unknown as {
+      firstStockCommittedAt?: Date | null;
+      completedAt?: Date | null;
+      statusTransitions?: StatusTransitionValue[];
+    };
+    const costEmployee = toCostingEmployee(actor);
+    const preparedCosts = await prepareLineItemsWithCostSnapshots({
+      kind: sale.kind,
+      nextStatus,
+      existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
+      incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
+      existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
+      employee: costEmployee,
+      now: createdAt,
+      canOverrideCosts: true,
+    });
+    const nextStatusTransitions = buildNextStatusTransitions({
+      existingTransitions: saleAny.statusTransitions ?? [],
+      fromStatus: sale.status ?? null,
+      toStatus: nextStatus,
+      employee: costEmployee,
+      now: createdAt,
+    });
+    const nextCompletedAt =
+      saleAny.completedAt ??
+      (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
+        ? createdAt
+        : null);
 
-  let stockDeltasApplied = false;
-  try {
     await applyStockDeltas(stockDeltas);
     stockDeltasApplied = true;
 
-    const updateDoc: Record<string, unknown> = {
+    const issuedBySnapshot =
+      shouldSetIssuedBy && issuedBy
+        ? { name: issuedBy.name, role: issuedBy.role }
+        : undefined;
+    const set: Record<string, unknown> = {
       status: nextStatus,
       paidAmount: nextPaidAmount,
       issuedBy: shouldSetIssuedBy ? issuedBy?._id ?? null : null,
-      issuedBySnapshot:
-        shouldSetIssuedBy && issuedBy
-          ? { name: issuedBy.name, role: issuedBy.role }
-          : undefined,
-      paymentHistory: nextPaymentHistory,
-      timeline: nextTimeline,
+      ...(issuedBySnapshot ? { issuedBySnapshot } : {}),
       firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
       completedAt: nextCompletedAt,
       statusTransitions: nextStatusTransitions,
     };
     if ((sale.lineItems ?? []).length > 0) {
-      updateDoc.lineItems = preparedCosts.lineItems;
+      set.lineItems = preparedCosts.lineItems;
     }
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      updateDoc,
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
-
-    if (!updatedSale) {
-      throw new HttpError(404, 'Sale not found.');
-    }
+      snapshot: sale,
+      update: {
+        set,
+        unset: issuedBySnapshot ? [] : ['issuedBySnapshot'],
+        prepend: {
+          paymentHistory: newPaymentHistory,
+          timeline: newTimeline,
+        },
+      },
+    });
 
     return formatSale(updatedSale, {
       includeCosts:
@@ -329,6 +336,9 @@ export const acceptSalePayment = async (
           : true,
     });
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     if (stockDeltasApplied) {
       await applyStockDeltas(
         stockDeltas.map((delta) => ({
@@ -348,6 +358,7 @@ export const refundSalePayment = async (
     amount?: unknown;
     author?: unknown;
     issuedById?: unknown;
+    expectedUpdatedAt?: unknown;
   },
   actor?: EmployeeCashboxActor | null,
 ) => {
@@ -357,6 +368,8 @@ export const refundSalePayment = async (
   if (!sale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  // Reject payments started from a stale card before any money is booked.
+  requireSaleVersion(payload.expectedUpdatedAt, sale.updatedAt);
 
   const currentPaidAmount = sale.paidAmount ?? 0;
   const amount = normalizeMoneyAmount(payload.amount, 'Refund amount');
@@ -399,116 +412,119 @@ export const refundSalePayment = async (
     nextPaidAmount,
     lineItems,
     sale.discount,
+    { allowPaidExceedTotal: true },
   );
 
   const stockDeltas = getPaymentStockDeltas(sale, nextStatus, lineItems);
   await assertStockDeltasAvailable(stockDeltas);
 
-  const transaction = await createFinanceTransaction({
-    type: 'withdraw',
-    amount: String(amount),
-    currency: 'UAH',
-    fromCashboxId: cashboxId,
-    note: `Refund for order ${sale.recordNumber ?? sale._id.toString()}`,
-    category: 'client_refund',
-  });
-  const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
-  const nextPaymentHistory = [
-    {
-      id: randomUUID(),
-      type: 'refund' as const,
-      paymentMethod: 'cash' as const,
-      amount,
-      cashboxId,
-      cashboxName,
-      author,
-      createdAt,
-    },
-    ...(sale.paymentHistory ?? []),
-  ];
-  const nextTimeline = [
-    ...(shouldDowngradeIssuedStatus
-      ? [
-          {
-            id: randomUUID(),
-            kind: 'system',
-            author,
-            message: `${author} changed status to "${nextStatus}".`,
-            createdAt,
-          },
-        ]
-      : []),
-    {
-      id: randomUUID(),
-      kind: 'system',
-      author,
-      message: `${author} refunded ${amount} UAH from ${cashboxName}.`,
-      createdAt,
-    },
-    ...(sale.timeline ?? []),
-  ];
-
-  const saleAny = sale as unknown as {
-    firstStockCommittedAt?: Date | null;
-    completedAt?: Date | null;
-    statusTransitions?: StatusTransitionValue[];
-  };
-  const costEmployee = toCostingEmployee(actor);
-  const preparedCosts = await prepareLineItemsWithCostSnapshots({
-    kind: sale.kind,
-    nextStatus,
-    existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
-    incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
-    existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
-    employee: costEmployee,
-    now: createdAt,
-    canOverrideCosts: true,
-  });
-  const nextStatusTransitions = buildNextStatusTransitions({
-    existingTransitions: saleAny.statusTransitions ?? [],
-    fromStatus: sale.status ?? null,
-    toStatus: nextStatus,
-    employee: costEmployee,
-    now: createdAt,
-  });
-  const nextCompletedAt =
-    saleAny.completedAt ??
-    (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
-      ? createdAt
-      : null);
-
+  let transactionId: string | null = null;
   let stockDeltasApplied = false;
   try {
+    const transaction = await createFinanceTransaction({
+      type: 'withdraw',
+      amount: String(amount),
+      currency: 'UAH',
+      fromCashboxId: cashboxId,
+      note: `Refund for order ${sale.recordNumber ?? sale._id.toString()}`,
+      category: 'client_refund',
+    });
+    transactionId = transaction.id ?? null;
+    const cashboxName = transaction.fromCashbox?.name ?? 'Cashbox';
+    const newPaymentHistory = [
+      {
+        id: randomUUID(),
+        type: 'refund' as const,
+        paymentMethod: 'cash' as const,
+        amount,
+        cashboxId,
+        cashboxName,
+        author,
+        createdAt,
+      },
+    ];
+    const newTimeline = [
+      ...(shouldDowngradeIssuedStatus
+        ? [
+            {
+              id: randomUUID(),
+              kind: 'system',
+              author,
+              message: `${author} changed status to "${nextStatus}".`,
+              createdAt,
+            },
+          ]
+        : []),
+      {
+        id: randomUUID(),
+        kind: 'system',
+        author,
+        message: `${author} refunded ${amount} UAH from ${cashboxName}.`,
+        createdAt,
+      },
+    ];
+
+    const saleAny = sale as unknown as {
+      firstStockCommittedAt?: Date | null;
+      completedAt?: Date | null;
+      statusTransitions?: StatusTransitionValue[];
+    };
+    const costEmployee = toCostingEmployee(actor);
+    const preparedCosts = await prepareLineItemsWithCostSnapshots({
+      kind: sale.kind,
+      nextStatus,
+      existingLineItems: (sale.lineItems ?? []) as unknown as CostableSaleLineItem[],
+      incomingLineItems: lineItems as unknown as CostableSaleLineItem[],
+      existingFirstStockCommittedAt: saleAny.firstStockCommittedAt ?? null,
+      employee: costEmployee,
+      now: createdAt,
+      canOverrideCosts: true,
+    });
+    const nextStatusTransitions = buildNextStatusTransitions({
+      existingTransitions: saleAny.statusTransitions ?? [],
+      fromStatus: sale.status ?? null,
+      toStatus: nextStatus,
+      employee: costEmployee,
+      now: createdAt,
+    });
+    const nextCompletedAt =
+      saleAny.completedAt ??
+      (sale.kind === 'repair' && isRepairCompletedStatus(nextStatus)
+        ? createdAt
+        : null);
+
     await applyStockDeltas(stockDeltas);
     stockDeltasApplied = true;
 
-    const updateDoc: Record<string, unknown> = {
+    const issuedBySnapshot =
+      shouldSetIssuedBy && issuedBy
+        ? { name: issuedBy.name, role: issuedBy.role }
+        : undefined;
+    const set: Record<string, unknown> = {
       status: nextStatus,
       paidAmount: nextPaidAmount,
       issuedBy: shouldSetIssuedBy ? issuedBy?._id ?? null : null,
-      issuedBySnapshot:
-        shouldSetIssuedBy && issuedBy
-          ? { name: issuedBy.name, role: issuedBy.role }
-          : undefined,
-      paymentHistory: nextPaymentHistory,
-      timeline: nextTimeline,
+      ...(issuedBySnapshot ? { issuedBySnapshot } : {}),
       firstStockCommittedAt: preparedCosts.firstStockCommittedAt,
       completedAt: nextCompletedAt,
       statusTransitions: nextStatusTransitions,
     };
     if ((sale.lineItems ?? []).length > 0) {
-      updateDoc.lineItems = preparedCosts.lineItems;
+      set.lineItems = preparedCosts.lineItems;
     }
 
-    const updatedSale = await Sale.findByIdAndUpdate(
+    const updatedSale = await updateSaleAtomicallyWithRebase({
       saleId,
-      updateDoc,
-      { returnDocument: 'after', runValidators: true },
-    ).lean<SaleDocument | null>();
-
-    if (!updatedSale) {
-      throw new HttpError(404, 'Sale not found.');
-    }
+      snapshot: sale,
+      update: {
+        set,
+        unset: issuedBySnapshot ? [] : ['issuedBySnapshot'],
+        prepend: {
+          paymentHistory: newPaymentHistory,
+          timeline: newTimeline,
+        },
+      },
+    });
 
     return formatSale(updatedSale, {
       includeCosts:
@@ -517,6 +533,9 @@ export const refundSalePayment = async (
           : true,
     });
   } catch (error) {
+    if (transactionId) {
+      await rollbackBookedFinanceTransaction(transactionId);
+    }
     if (stockDeltasApplied) {
       await applyStockDeltas(
         stockDeltas.map((delta) => ({

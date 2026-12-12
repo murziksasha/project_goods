@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PencilIcon } from '../modals/PencilIcon';
 
@@ -33,11 +33,20 @@ export const OrderDetailNoteSection: React.FC<OrderDetailNoteSectionProps> = ({
   const { t } = useTranslation();
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(userNote);
+  const prevSaleIdRef = useRef(saleId);
 
   useEffect(() => {
-    setDraft(userNote);
-    setIsEditing(false);
-  }, [saleId, userNote]);
+    const saleChanged = prevSaleIdRef.current !== saleId;
+    prevSaleIdRef.current = saleId;
+    if (saleChanged) {
+      setDraft(userNote);
+      setIsEditing(false);
+      return;
+    }
+    if (!isEditing) {
+      setDraft(userNote);
+    }
+  }, [isEditing, saleId, userNote]);
 
   const normalizedSystemNote = systemNote.trim();
   const normalizedUserNote = userNote.trim();
@@ -59,8 +68,12 @@ export const OrderDetailNoteSection: React.FC<OrderDetailNoteSectionProps> = ({
       setIsEditing(false);
       return;
     }
-    await onSaveUserNote(nextValue);
-    setIsEditing(false);
+    try {
+      await onSaveUserNote(nextValue);
+      setIsEditing(false);
+    } catch {
+      // Keep edit mode and draft intact; workspace reports the error.
+    }
   };
 
   return (

@@ -5,6 +5,7 @@ import { isValidObjectIdOrThrow } from '../../shared/lib/query';
 import type { EmployeeDocument } from '../employee/model';
 import { employeeHasPermission } from '../auth/service';
 import { Sale, type SaleDocument } from './model';
+import { requireSaleVersion, SALE_CONFLICT_MESSAGE } from './atomic-write';
 import {
   buildSalesFilter,
   parseListSalesQuery,
@@ -92,18 +93,31 @@ export const listSales = async (
 
 export const updateSaleFavorite = async (
   saleId: string,
-  payload: { isFavorite?: unknown },
+  payload: { isFavorite?: unknown; expectedUpdatedAt?: unknown },
   employee?: Pick<EmployeeDocument, 'role' | 'permissions'> | null,
 ) => {
   isValidObjectIdOrThrow(saleId, 'saleId');
-  const existingSale = await Sale.findById(saleId);
+  const existingSale = await Sale.findById(saleId).lean<SaleDocument | null>();
   if (!existingSale) {
     throw new HttpError(404, 'Sale not found.');
   }
+  requireSaleVersion(payload.expectedUpdatedAt, existingSale.updatedAt);
 
-  existingSale.isFavorite = payload.isFavorite === true;
-  const updatedSale = await existingSale.save();
-  return formatSale(updatedSale.toObject<SaleDocument>(), {
+  const updatedSale = await Sale.findOneAndUpdate(
+    { _id: saleId, updatedAt: existingSale.updatedAt },
+    { $set: { isFavorite: payload.isFavorite === true } },
+    { returnDocument: 'after', runValidators: true },
+  ).lean<SaleDocument | null>();
+
+  if (!updatedSale) {
+    const exists = await Sale.exists({ _id: saleId });
+    if (!exists) {
+      throw new HttpError(404, 'Sale not found.');
+    }
+    throw new HttpError(409, SALE_CONFLICT_MESSAGE);
+  }
+
+  return formatSale(updatedSale, {
     includeCosts: canIncludeSaleCosts(employee),
   });
 };

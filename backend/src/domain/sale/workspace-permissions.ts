@@ -1,6 +1,10 @@
 import type { SalePayload } from '../shared/types';
-import { normalizeSalePayload } from '../../shared/lib/parsers';
+import {
+  normalizeSalePayload,
+  toNonEmptyString,
+} from '../../shared/lib/parsers';
 import { normalizeSaleKit } from '../../shared/lib/parse/sale';
+import { getNewTimelineEntries } from './atomic-write';
 
 export const getSaleFavoritePermission = (kind: unknown) =>
   kind === 'sale' ? 'sales.manage' : 'orders.manage';
@@ -138,7 +142,7 @@ const toComparableWorkspaceState = (
 const isSameKit = (left: string[], right: string[]) =>
   JSON.stringify(left) === JSON.stringify(right);
 
-/** True when PATCH workspace only appends live-feed timeline (orders.chat). */
+/** True when PATCH workspace only appends manual live-feed comments (orders.chat). */
 export const isManualCommentWorkspacePatch = (
   sale: WorkspaceComparableSale,
   payloadInput: SalePayload,
@@ -147,9 +151,26 @@ export const isManualCommentWorkspacePatch = (
     sale,
     payloadInput,
   );
+  const newTimelineEntries = getNewTimelineEntries(
+    current.timeline,
+    next.timeline,
+  );
   if (
-    JSON.stringify(current.timeline) === JSON.stringify(next.timeline)
+    newTimelineEntries.length === 0 ||
+    newTimelineEntries.some(
+      (entry) =>
+        (entry as { kind?: unknown } | null | undefined)?.kind !== 'manual',
+    )
   ) {
+    return false;
+  }
+
+  const currentUserNote = toNonEmptyString(sale.userNote);
+  const nextUserNote =
+    payloadInput.userNote === undefined
+      ? currentUserNote
+      : toNonEmptyString(payloadInput.userNote);
+  if (nextUserNote !== currentUserNote) {
     return false;
   }
 

@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { queryClient, queryKeys } from '../../../shared/api/queryClient';
 import { useVisibleRefetchInterval } from '../../../shared/lib/visible-refetch';
+import { pickNewerSale } from '../lib/sale-version';
 import { ApiRequestError, apiClient, getApiErrorMessage } from '../../../shared/api/http';
 import type { Product } from '../../../shared/types/domain';
 import type {
@@ -306,6 +307,16 @@ export const getSaleById = async (saleId: string) => {
   }
 };
 
+/**
+ * GET for the sale detail cache. If a newer copy landed in the cache while
+ * the request was in flight (own write, SSE refresh), the stale response does
+ * not overwrite it.
+ */
+export const keepNewerSaleDetail = (saleId: string, fetched: Sale): Sale => {
+  const cached = queryClient.getQueryData<Sale>(queryKeys.saleDetail(saleId));
+  return pickNewerSale<Sale | undefined>(cached, fetched) ?? fetched;
+};
+
 export const getSales = async (params: SalesListParams = {}) => {
   try {
     const response = await apiClient.get<Sale[]>('/sales', {
@@ -398,7 +409,7 @@ export const updateSaleWorkspace = async (
 
 export const updateSaleFavorite = async (
   saleId: string,
-  payload: { isFavorite: boolean },
+  payload: { isFavorite: boolean; expectedUpdatedAt?: string },
 ) => {
   try {
     const response = await apiClient.patch<Sale>(
@@ -411,10 +422,14 @@ export const updateSaleFavorite = async (
   }
 };
 
-export const deleteSale = async (saleId: string) => {
+export const deleteSale = async (
+  saleId: string,
+  payload?: { expectedUpdatedAt?: string },
+) => {
   try {
     const response = await apiClient.delete<{ id: string; restoredProductId: string }>(
       `/sales/${saleId}`,
+      payload ? { data: payload } : undefined,
     );
     return response.data;
   } catch (error) {
@@ -518,7 +533,8 @@ export const useSaleByIdQuery = (
 ) =>
   useQuery({
     queryKey: queryKeys.saleDetail(saleId ?? ''),
-    queryFn: () => getSaleById(saleId!),
+    queryFn: async () =>
+      keepNewerSaleDetail(saleId!, await getSaleById(saleId!)),
     enabled: Boolean(enabled && saleId),
   });
 

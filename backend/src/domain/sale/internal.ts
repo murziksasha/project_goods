@@ -233,6 +233,26 @@ export const calculateLineItemRefundableAmount = (
   return Math.max(Math.min(discountedItemTotal, itemTotal), 0);
 };
 
+/** Cash ceiling for returning `returnedQuantity` of a line. The whole line matches a serial return of every unit. */
+export const maxRefundForReturnedQuantity = (
+  sale: SaleDocument,
+  lineItem: { price: number; quantity: number },
+  lineItems: Array<{ price: number; quantity: number }>,
+  returnedQuantity: number,
+) => {
+  if (returnedQuantity <= 0 || lineItem.quantity <= 0) return 0;
+  const lineRefundable = calculateLineItemRefundableAmount(
+    sale,
+    lineItem,
+    lineItems,
+  );
+  const share =
+    returnedQuantity === lineItem.quantity
+      ? lineRefundable
+      : (lineRefundable * returnedQuantity) / lineItem.quantity;
+  return Math.round(Math.min(share, sale.paidAmount ?? 0) * 100) / 100;
+};
+
 export const getDefaultLineItems = (
   payload: {
     kind: 'repair' | 'sale';
@@ -279,13 +299,14 @@ export const assertWorkspaceState = (
     serialNumbers?: string[];
   }>,
   discount?: { mode?: string; value?: number } | null,
+  options?: { allowPaidExceedTotal?: boolean },
 ) => {
   if (!Number.isFinite(paidAmount) || paidAmount < 0) {
     throw new HttpError(400, 'Paid amount cannot be negative.');
   }
 
   const total = calculateTotalAfterDiscount(lineItems, discount);
-  if (paidAmount > total) {
+  if (!options?.allowPaidExceedTotal && paidAmount > total) {
     throw new HttpError(400, 'Paid amount cannot exceed order total.');
   }
 
