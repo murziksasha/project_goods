@@ -547,6 +547,8 @@ export type TransactionFilters = {
   note: string;
   dateFrom: string;
   dateTo: string;
+  amountFrom: string;
+  amountTo: string;
   category: string;
   sortBy: 'date' | 'type' | 'amount' | 'currency' | 'from' | 'to';
   sortDirection: 'asc' | 'desc';
@@ -560,12 +562,31 @@ export const initialTransactionFilters: TransactionFilters = {
   note: '',
   dateFrom: '',
   dateTo: '',
+  amountFrom: '',
+  amountTo: '',
   category: '',
   sortBy: 'date',
   sortDirection: 'desc',
 };
 
 export const FINANCE_TRANSACTIONS_DEFAULT_PAGE_SIZE = 30;
+
+export const parseTransactionAmountFilter = (
+  value: string | undefined,
+): number | undefined => {
+  const normalized = (value ?? '').trim().replace(',', '.');
+  if (!normalized) return undefined;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return Math.round(parsed * 100) / 100;
+};
+
+export const normalizeTransactionAmountFilterInput = (
+  value: string | undefined,
+): string => {
+  const parsed = parseTransactionAmountFilter(value);
+  return parsed === undefined ? '' : String(parsed);
+};
 
 export const toFinanceTransactionsListParams = ({
   filters,
@@ -582,6 +603,8 @@ export const toFinanceTransactionsListParams = ({
   pageSize,
   dateFrom: filters.dateFrom || undefined,
   dateTo: filters.dateTo || undefined,
+  amountFrom: parseTransactionAmountFilter(filters.amountFrom),
+  amountTo: parseTransactionAmountFilter(filters.amountTo),
   type: filters.type || undefined,
   currency: filters.currency || undefined,
   fromCashboxId: filters.fromCashboxId || undefined,
@@ -970,6 +993,14 @@ export const filterFinanceTransactions = ({
       const txDate = transaction.transactionDate.slice(0, 10);
       if (txDate > filters.dateTo) return false;
     }
+    const parsedAmountFrom = parseTransactionAmountFilter(filters.amountFrom);
+    if (parsedAmountFrom !== undefined && transaction.amount < parsedAmountFrom) {
+      return false;
+    }
+    const parsedAmountTo = parseTransactionAmountFilter(filters.amountTo);
+    if (parsedAmountTo !== undefined && transaction.amount > parsedAmountTo) {
+      return false;
+    }
     return true;
   });
 
@@ -1017,7 +1048,9 @@ export const getActiveTransactionFiltersCount = (filters: TransactionFilters) =>
   (filters.toCashboxId ? 1 : 0) +
   (filters.note.trim() ? 1 : 0) +
   (filters.dateFrom ? 1 : 0) +
-  (filters.dateTo ? 1 : 0);
+  (filters.dateTo ? 1 : 0) +
+  (parseTransactionAmountFilter(filters.amountFrom) !== undefined ? 1 : 0) +
+  (parseTransactionAmountFilter(filters.amountTo) !== undefined ? 1 : 0);
 
 export const getAllowedAccountingTransactionCurrencies = ({
   allCurrencyCodes,

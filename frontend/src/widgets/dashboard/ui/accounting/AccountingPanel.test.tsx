@@ -2327,3 +2327,211 @@ describe('AccountingPanel transaction note editing', () => {
     });
   });
 });
+
+
+describe('AccountingTransactionsView amount quick filter (real component)', () => {
+  beforeAll(async () => {
+    ({ AccountingTransactionsView: RealAccountingTransactionsView } =
+      await vi.importActual<
+        typeof import('./AccountingTransactionsView')
+      >('./AccountingTransactionsView'));
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  const renderStatefulView = async (initialPage = 3) => {
+    const React = await import('react');
+    const {
+      getActiveTransactionFiltersCount,
+      initialTransactionFilters,
+    } = await import('../../model/accounting');
+    const onAppliedChange = vi.fn();
+    const onPageChangeSpy = vi.fn();
+
+    const Wrapper = () => {
+      const [draftFilters, setDraftFilters] = React.useState(
+        initialTransactionFilters,
+      );
+      const [appliedFilters, setAppliedFilters] = React.useState(
+        initialTransactionFilters,
+      );
+      const [page, setPage] = React.useState(initialPage);
+      const [isFilterOpen, setIsFilterOpen] = React.useState(false);
+
+      const handleSetApplied: typeof setAppliedFilters = (next) => {
+        setAppliedFilters((current) => {
+          const resolved = typeof next === 'function' ? next(current) : next;
+          onAppliedChange(resolved);
+          return resolved;
+        });
+      };
+
+      const handlePageChange = (nextPage: number) => {
+        setPage(nextPage);
+        onPageChangeSpy(nextPage);
+      };
+
+      return (
+        <I18nextProvider i18n={i18n}>
+          <RealAccountingTransactionsView
+            activeFiltersCount={getActiveTransactionFiltersCount(appliedFilters)}
+            allCurrencyCodes={['UAH', 'USD']}
+            categories={[]}
+            appliedFilters={appliedFilters}
+            balanceAfterByTransactionId={{}}
+            cashboxes={[]}
+            draftFilters={draftFilters}
+            isDateFilterOpen={false}
+            isFilterOpen={isFilterOpen}
+            page={page}
+            pageSize={30}
+            totalItems={90}
+            transactions={[]}
+            sales={[]}
+            selectedCashboxId=''
+            supplierOrders={[]}
+            canCancelTransaction={() => false}
+            onDateFilterOpenChange={() => undefined}
+            onFilterOpenChange={setIsFilterOpen}
+            onPageChange={handlePageChange}
+            onPageSizeChange={() => undefined}
+            onSelectedCashboxIdChange={() => undefined}
+            onSelectedSupplierOrderChange={() => undefined}
+            onSetAppliedFilters={handleSetApplied}
+            onSetDraftFilters={setDraftFilters}
+            onSetTransactionToCancel={() => undefined}
+          />
+        </I18nextProvider>
+      );
+    };
+
+    render(<Wrapper />);
+    return { onAppliedChange, onPageChangeSpy };
+  };
+
+  it('does not apply while typing and applies on Enter or toolbar Apply without committing unrelated Filter panel drafts', async () => {
+    const { onAppliedChange, onPageChangeSpy } = await renderStatefulView(3);
+
+    // Open Filter panel and type an unsubmitted draft note
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const noteInput = screen.getByPlaceholderText('Order note');
+    fireEvent.change(noteInput, { target: { value: 'draft-only-note' } });
+
+    const fromInput = screen.getByLabelText(
+      'Filter transactions by minimum amount',
+    );
+    const toInput = screen.getByLabelText(
+      'Filter transactions by maximum amount',
+    );
+
+    // Typing does NOT trigger apply
+    fireEvent.change(fromInput, { target: { value: '100' } });
+    expect(onAppliedChange).not.toHaveBeenCalled();
+
+    // Pressing Enter applies single amountFrom, resets to page 1, keeps draft note unapplied
+    fireEvent.keyDown(fromInput, { key: 'Enter' });
+    expect(onAppliedChange).toHaveBeenCalledTimes(1);
+    expect(onAppliedChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        amountFrom: '100',
+        amountTo: '',
+        note: '',
+      }),
+    );
+    expect(onPageChangeSpy).toHaveBeenLastCalledWith(1);
+
+    // Badge on Filter button reflects 1 active amount filter
+    const filterButton = screen.getByRole('button', { name: /Filter/ });
+    expect(within(filterButton).getByText('1')).toBeInTheDocument();
+
+    // Type amountTo and click toolbar Apply button
+    fireEvent.change(toInput, { target: { value: '500.50' } });
+    expect(onAppliedChange).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByLabelText('Apply amount filter'));
+    expect(onAppliedChange).toHaveBeenCalledTimes(2);
+    expect(onAppliedChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        amountFrom: '100',
+        amountTo: '500.5',
+        note: '',
+      }),
+    );
+    expect(within(filterButton).getByText('2')).toBeInTheDocument();
+
+    // Toolbar quick Clear (×) clears both amount bounds and hides Clear button
+    const clearAmountBtn = screen.getByLabelText('Clear amount filter');
+    fireEvent.click(clearAmountBtn);
+    expect(onAppliedChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        amountFrom: '',
+        amountTo: '',
+        note: '',
+      }),
+    );
+    expect(
+      screen.queryByLabelText('Clear amount filter'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('syncs amount fields with Filter panel, applies single amountTo, and resets via Filter panel Clear', async () => {
+    const { onAppliedChange, onPageChangeSpy } = await renderStatefulView(2);
+
+    // Type only amountTo in toolbar
+    const toolbarTo = screen.getByLabelText(
+      'Filter transactions by maximum amount',
+    );
+    fireEvent.change(toolbarTo, { target: { value: '250' } });
+
+    // Open Filter panel and verify synced value
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const panel = document.querySelector('.orders-filter-panel-open') as HTMLElement;
+    const panelFrom = within(panel).getByLabelText('Amount from');
+    const panelTo = within(panel).getByLabelText('Amount to');
+    expect((panelTo as HTMLInputElement).value).toBe('250');
+
+    // Edit amountFrom in Filter panel and verify toolbar syncs
+    fireEvent.change(panelFrom, { target: { value: '50' } });
+    expect(
+      (
+        screen.getByLabelText(
+          'Filter transactions by minimum amount',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('50');
+
+    // Click Filter panel Apply
+    fireEvent.click(within(panel).getByRole('button', { name: 'Apply' }));
+    expect(onAppliedChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        amountFrom: '50',
+        amountTo: '250',
+      }),
+    );
+    expect(onPageChangeSpy).toHaveBeenLastCalledWith(1);
+
+    // Click Filter panel Clear -> clears amount bounds in both panel and toolbar
+    fireEvent.click(within(panel).getByRole('button', { name: 'Clear' }));
+    expect(onAppliedChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        amountFrom: '',
+        amountTo: '',
+      }),
+    );
+    expect(
+      (
+        screen.getByLabelText(
+          'Filter transactions by minimum amount',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('');
+    expect(
+      (
+        screen.getByLabelText(
+          'Filter transactions by maximum amount',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('');
+  });
+});

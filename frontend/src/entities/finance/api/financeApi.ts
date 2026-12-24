@@ -200,6 +200,8 @@ const buildFinanceTransactionsQueryParams = (
   if (params.pageSize) query.pageSize = params.pageSize;
   if (params.dateFrom) query.dateFrom = params.dateFrom;
   if (params.dateTo) query.dateTo = params.dateTo;
+  if (params.amountFrom !== undefined) query.amountFrom = params.amountFrom;
+  if (params.amountTo !== undefined) query.amountTo = params.amountTo;
   if (params.type) query.type = params.type;
   if (params.currency) query.currency = params.currency;
   if (params.fromCashboxId) query.fromCashboxId = params.fromCashboxId;

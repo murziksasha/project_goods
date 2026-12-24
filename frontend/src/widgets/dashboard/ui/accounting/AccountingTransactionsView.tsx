@@ -24,6 +24,7 @@ import {
   formatMoney,
   formatTransactionDayLabel,
   initialTransactionFilters,
+  normalizeTransactionAmountFilterInput,
   resolveTransactionNoteLink,
   type TransactionFilters,
 } from '../../model/accounting';
@@ -94,6 +95,61 @@ export const AccountingTransactionsView: React.FC<AccountingTransactionsViewProp
   const transactionTypeLabel = (type: FinanceTransactionType) =>
     t(`accounting.cashboxes.${type}`);
 
+  const draftAmountFrom = draftFilters.amountFrom ?? '';
+  const draftAmountTo = draftFilters.amountTo ?? '';
+  const appliedAmountFrom = appliedFilters.amountFrom ?? '';
+  const appliedAmountTo = appliedFilters.amountTo ?? '';
+
+  const hasAmountFilterValue = Boolean(
+    draftAmountFrom.trim() ||
+      draftAmountTo.trim() ||
+      appliedAmountFrom.trim() ||
+      appliedAmountTo.trim(),
+  );
+
+  const handleApplyAmountFilter = () => {
+    const amountFrom = normalizeTransactionAmountFilterInput(
+      draftFilters.amountFrom,
+    );
+    const amountTo = normalizeTransactionAmountFilterInput(
+      draftFilters.amountTo,
+    );
+    onSetDraftFilters((current) => ({
+      ...current,
+      amountFrom,
+      amountTo,
+    }));
+    onSetAppliedFilters((current) => ({
+      ...current,
+      amountFrom,
+      amountTo,
+    }));
+    onPageChange(1);
+  };
+
+  const handleClearAmountFilter = () => {
+    onSetDraftFilters((current) => ({
+      ...current,
+      amountFrom: '',
+      amountTo: '',
+    }));
+    onSetAppliedFilters((current) => ({
+      ...current,
+      amountFrom: '',
+      amountTo: '',
+    }));
+    onPageChange(1);
+  };
+
+  const handleAmountKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      handleApplyAmountFilter();
+    }
+  };
+
   return (
     <>
       <div className='orders-toolbar'>
@@ -148,6 +204,69 @@ export const AccountingTransactionsView: React.FC<AccountingTransactionsViewProp
                 </option>
               ))}
             </select>
+          </div>
+          <div
+            className='finance-transactions-amount-filter'
+            role='group'
+            aria-label={t('accounting.transactions.amount')}
+          >
+            <input
+              type='number'
+              min='0'
+              step='0.01'
+              inputMode='decimal'
+              className='finance-transactions-amount-input'
+              value={draftAmountFrom}
+              onChange={(event) =>
+                onSetDraftFilters((current) => ({
+                  ...current,
+                  amountFrom: event.target.value,
+                }))
+              }
+              onKeyDown={handleAmountKeyDown}
+              placeholder={t('accounting.transactions.amountFromPlaceholder')}
+              aria-label={t('accounting.transactions.amountFromAriaLabel')}
+            />
+            <span className='finance-transactions-amount-sep' aria-hidden='true'>
+              –
+            </span>
+            <input
+              type='number'
+              min='0'
+              step='0.01'
+              inputMode='decimal'
+              className='finance-transactions-amount-input'
+              value={draftAmountTo}
+              onChange={(event) =>
+                onSetDraftFilters((current) => ({
+                  ...current,
+                  amountTo: event.target.value,
+                }))
+              }
+              onKeyDown={handleAmountKeyDown}
+              placeholder={t('accounting.transactions.amountToPlaceholder')}
+              aria-label={t('accounting.transactions.amountToAriaLabel')}
+            />
+            <button
+              type='button'
+              className='toolbar-filter-button finance-transactions-amount-apply'
+              onClick={handleApplyAmountFilter}
+              aria-label={t('accounting.transactions.applyAmountFilterAriaLabel')}
+              title={t('accounting.transactions.applyAmountFilterAriaLabel')}
+            >
+              {t('accounting.transactions.apply')}
+            </button>
+            {hasAmountFilterValue ? (
+              <button
+                type='button'
+                className='toolbar-filter-button finance-transactions-amount-clear'
+                onClick={handleClearAmountFilter}
+                aria-label={t('accounting.transactions.clearAmountFilterAriaLabel')}
+                title={t('accounting.transactions.clearAmountFilterAriaLabel')}
+              >
+                &times;
+              </button>
+            ) : null}
           </div>
           <div className='finance-transactions-cashbox-select'>
             <select
@@ -260,6 +379,40 @@ export const AccountingTransactionsView: React.FC<AccountingTransactionsViewProp
             </select>
           </label>
           <label className='orders-filter-field'>
+            <span>{t('accounting.transactions.amountFrom')}</span>
+            <input
+              type='number'
+              min='0'
+              step='0.01'
+              inputMode='decimal'
+              value={draftAmountFrom}
+              onChange={(event) =>
+                onSetDraftFilters((current) => ({
+                  ...current,
+                  amountFrom: event.target.value,
+                }))
+              }
+              placeholder={t('accounting.transactions.amountFromPlaceholder')}
+            />
+          </label>
+          <label className='orders-filter-field'>
+            <span>{t('accounting.transactions.amountTo')}</span>
+            <input
+              type='number'
+              min='0'
+              step='0.01'
+              inputMode='decimal'
+              value={draftAmountTo}
+              onChange={(event) =>
+                onSetDraftFilters((current) => ({
+                  ...current,
+                  amountTo: event.target.value,
+                }))
+              }
+              placeholder={t('accounting.transactions.amountToPlaceholder')}
+            />
+          </label>
+          <label className='orders-filter-field'>
             <span>{t('accounting.transactions.note')}</span>
             <input
               type='text'
@@ -314,10 +467,18 @@ export const AccountingTransactionsView: React.FC<AccountingTransactionsViewProp
             type='button'
             className='toolbar-filter-button orders-filter-apply'
             onClick={() => {
-              onSetAppliedFilters({
+              const normalizedFilters: TransactionFilters = {
                 ...draftFilters,
                 note: draftFilters.note.trim(),
-              });
+                amountFrom: normalizeTransactionAmountFilterInput(
+                  draftFilters.amountFrom,
+                ),
+                amountTo: normalizeTransactionAmountFilterInput(
+                  draftFilters.amountTo,
+                ),
+              };
+              onSetDraftFilters(normalizedFilters);
+              onSetAppliedFilters(normalizedFilters);
               onPageChange(1);
             }}
           >

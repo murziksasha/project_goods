@@ -1317,6 +1317,55 @@
   font: inherit;
 }
 
+.finance-transactions-amount-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.finance-transactions-amount-input {
+  width: 96px;
+  min-width: 0;
+  min-height: 38px;
+  border: 1px solid #cad4e0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--color-text-body);
+  background: var(--bg-card);
+  font: inherit;
+}
+
+.finance-transactions-amount-sep {
+  color: var(--color-text-muted, #6b7c93);
+  user-select: none;
+}
+
+.finance-transactions-amount-apply {
+  min-height: 38px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.finance-transactions-amount-clear {
+  min-height: 38px;
+  min-width: 34px;
+  padding: 0 8px;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+@media (max-width: 1180px) {
+  .finance-transactions-toolbar-left {
+    flex-wrap: wrap;
+  }
+
+  .finance-transactions-cashbox-select {
+    min-width: min(220px, 100%);
+  }
+}
+
 .catalog-edit-modal.finance-operation-modal:has(.finance-category-select) {
   overflow: visible;
   max-height: none;

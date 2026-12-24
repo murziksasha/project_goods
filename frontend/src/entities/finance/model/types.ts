@@ -109,6 +109,8 @@ export type FinanceTransactionsListParams = {
   pageSize?: number;
   dateFrom?: string;
   dateTo?: string;
+  amountFrom?: number;
+  amountTo?: number;
   type?: FinanceTransactionType;
   currency?: string;
   fromCashboxId?: string;
