@@ -19,6 +19,8 @@
     "backfill:client-phones": "node -r ts-node/register src/scripts/backfill-client-phones.ts --apply",
     "backfill:catalog-search-text:dry-run": "node -r ts-node/register src/scripts/backfill-catalog-product-search-text.ts",
     "backfill:catalog-search-text": "node -r ts-node/register src/scripts/backfill-catalog-product-search-text.ts --apply",
+    "backfill:client-device-search-text:dry-run": "node -r ts-node/register src/scripts/backfill-client-device-search-text.ts",
+    "backfill:client-device-search-text": "node -r ts-node/register src/scripts/backfill-client-device-search-text.ts --apply",
     "test": "vitest run --exclude dist/**",
     "test:watch": "vitest --exclude dist/**",
     "test:coverage": "vitest run --coverage --exclude dist/**"

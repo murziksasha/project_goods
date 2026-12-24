@@ -139,11 +139,12 @@ In modal forms with lookup fields (supplier/client/product/service/device):
 
 For `Create order` -> `Repair order` -> `Device #1`:
 
-1. `Create new` must be disabled when an existing device is selected from suggestions.
-2. `Create new` must be disabled when input has an exact existing device match (case-insensitive).
-3. `Create new` must stay disabled while active catalog matches exist, even if the suggestion list was dismissed without a select.
-4. This prevents accidental overwrite/update flows for existing catalog devices and avoids duplicate-creation confusion.
-5. Repair Save still accepts the typed device name (≥ 2 characters) without selecting a suggestion.
+1. Candidate source is the full active Clients goods list (`queryKeys.clientDevices` cache, or `GET /client-devices` without `query` when cache is empty), filtered client-side by query tokens in `name`, `serialNumber`, and `note` (no `GET /client-devices?query` and no `searchText`). The 8-item limit for products does not apply here; all matching deduplicated rows are shown in the scrollable panel.
+2. `Create new` must be disabled when an existing device is selected from suggestions.
+3. `Create new` must be disabled when input has an exact existing device match (case-insensitive).
+4. `Create new` must stay disabled while active catalog matches exist, even if the suggestion list was dismissed without a select.
+5. This prevents accidental overwrite/update flows for existing catalog devices and avoids duplicate-creation confusion.
+6. Repair Save still accepts the typed device name (≥ 2 characters) without selecting a suggestion.
 
 ## Reorderable Suggestions Behavior (Drag & Drop, Visual Arrows, Keyboard Navigation)
 

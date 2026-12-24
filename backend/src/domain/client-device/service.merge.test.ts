@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { leanResult } from '../../test/mongoose-mocks';
 import { Sale } from '../sale/model';
 import { ClientDevice } from './model';
+import { buildClientDeviceSearchText } from './search-fields';
 import { mergeClientDevices } from './service';
 
 const clientId1 = '507f1f77bcf86cd799439011';
@@ -162,6 +163,20 @@ describe('mergeClientDevices', () => {
       sourceDeviceId,
       expect.anything(),
     );
+    expect(ClientDevice.findByIdAndUpdate).toHaveBeenCalledWith(
+      targetDeviceId,
+      {
+        note: 'Target note\nSource note\nDraft note',
+        searchText: buildClientDeviceSearchText({
+          clientName: target.clientName,
+          clientPhone: target.clientPhone,
+          name: target.name,
+          serialNumber: target.serialNumber,
+          note: 'Target note\nSource note\nDraft note',
+        }),
+      },
+      expect.anything(),
+    );
   });
 
   it('allows merging unassigned source device (client: null) into client-assigned target device', async () => {
@@ -277,7 +292,16 @@ describe('mergeClientDevices', () => {
 
     expect(targetFindByIdAndUpdate).toHaveBeenCalledWith(
       targetDeviceId,
-      { note: 'Target note\nSource note\nDraft note' },
+      {
+        note: 'Target note\nSource note\nDraft note',
+        searchText: buildClientDeviceSearchText({
+          clientName: target.clientName,
+          clientPhone: target.clientPhone,
+          name: target.name,
+          serialNumber: target.serialNumber,
+          note: 'Target note\nSource note\nDraft note',
+        }),
+      },
       expect.anything(),
     );
 

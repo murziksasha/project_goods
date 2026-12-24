@@ -1867,19 +1867,16 @@ describe('CreateOrderCard', () => {
     getClientHistoryMock.mockImplementation(async () =>
       emptyClientHistory(existingClient),
     );
-    // Selected client's own registered devices (no coffee machine).
+    // Full Clients goods list includes both selected client's own device and other client's coffee machine.
     getClientDevicesMock.mockImplementation(async (query = '') => {
-      if (!query) {
-        return [
-          clientDevice({
-            id: 'own-phone',
-            clientId: existingClient.id,
-            clientName: existingClient.name,
-            name: 'Phone Samsung',
-          }),
-        ];
-      }
+      if (query) return [];
       return [
+        clientDevice({
+          id: 'own-phone',
+          clientId: existingClient.id,
+          clientName: existingClient.name,
+          name: 'Phone Samsung',
+        }),
         clientDevice({
           id: 'other-coffee',
           clientId: 'client-other',
@@ -1923,6 +1920,91 @@ describe('CreateOrderCard', () => {
     expect(
       screen.queryByText('Other Client'),
     ).not.toBeInTheDocument();
+  });
+
+  it('shows all matching Clients goods from full list without using ?query= and hides only exact match', async () => {
+    const evo = clientDevice({
+      id: 'evo',
+      name: 'Кавомашина Delonghi Magnifica Evo',
+    });
+    const magnifica = clientDevice({
+      id: 'magnifica',
+      name: 'Кавомашина Delonghi Magnifica',
+    });
+    const sCapuccino = clientDevice({
+      id: 's-capuccino',
+      name: 'Кавомашина Delonghi Magnifica S Capuccino',
+    });
+    const s = clientDevice({
+      id: 's',
+      name: 'Кавомашина Delonghi Magnifica S',
+    });
+    const start = clientDevice({
+      id: 'start',
+      name: 'Кавомашина Delonghi Magnifica Start',
+    });
+    const plus = clientDevice({
+      id: 'plus',
+      name: 'Кавомашина Delonghi Magnifica Plus',
+    });
+
+    getClientDevicesMock.mockImplementation(async (query = '') => {
+      if (query) {
+        return [evo];
+      }
+      return [evo, magnifica, sCapuccino, s, start, plus];
+    });
+
+    renderCreateOrderCard('repair');
+
+    await afterDebouncedInput(
+      () =>
+        fireEvent.change(
+          screen.getByPlaceholderText('Enter device name'),
+          {
+            target: { value: 'Кавомашина Delonghi Magnifica' },
+          },
+        ),
+      () => {
+        expect(
+          screen.getByRole('option', {
+            name: 'Кавомашина Delonghi Magnifica Evo',
+          }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    expect(getClientDevicesMock).toHaveBeenCalledWith('');
+    expect(getClientDevicesMock).not.toHaveBeenCalledWith(
+      'Кавомашина Delonghi Magnifica',
+    );
+    expect(
+      screen.getByRole('option', {
+        name: 'Кавомашина Delonghi Magnifica S Capuccino',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', {
+        name: 'Кавомашина Delonghi Magnifica S',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', {
+        name: 'Кавомашина Delonghi Magnifica Start',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', {
+        name: 'Кавомашина Delonghi Magnifica Plus',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', {
+        name: 'Кавомашина Delonghi Magnifica',
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/found existing device/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create new' })).toBeDisabled();
   });
 
   it('keeps services section collapsed by default on sales tab', () => {

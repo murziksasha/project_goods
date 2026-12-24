@@ -1,4 +1,9 @@
 ﻿import mongoose from 'mongoose';
+import {
+  buildClientDeviceNameKey,
+  buildClientDeviceSearchText,
+  normalizeClientDeviceName,
+} from './search-fields';
 
 export const clientDeviceSchema = new mongoose.Schema(
   {
@@ -70,20 +75,15 @@ export const clientDeviceSchema = new mongoose.Schema(
 );
 
 clientDeviceSchema.pre('validate', function updateSearchText() {
-  this.name = String(this.name ?? '')
-    .trim()
-    .replace(/\s+/g, ' ');
-  this.nameKey = this.name.toLowerCase();
-  this.searchText = [
-    this.clientName,
-    this.clientPhone,
-    this.name,
-    this.serialNumber,
-    this.note,
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
+  this.name = normalizeClientDeviceName(String(this.name ?? ''));
+  this.nameKey = buildClientDeviceNameKey(this.name);
+  this.searchText = buildClientDeviceSearchText({
+    clientName: this.clientName,
+    clientPhone: this.clientPhone,
+    name: this.name,
+    serialNumber: this.serialNumber,
+    note: this.note,
+  });
 });
 
 clientDeviceSchema.index({ client: 1, nameKey: 1 }, { unique: true });

@@ -1076,11 +1076,11 @@
 }
 
 .order-detail-table-wide-product {
-  grid-template-columns: minmax(0, 1fr) 150px 156px 104px 120px minmax(124px, auto);
+  grid-template-columns: minmax(0, 1fr) 150px 156px 96px 120px minmax(124px, auto);
 }
 
 .order-detail-table-wide-service {
-  grid-template-columns: minmax(0, 1fr) 156px 104px 120px minmax(124px, auto);
+  grid-template-columns: minmax(0, 1fr) 156px 96px 120px minmax(124px, auto);
 }
 
 .order-detail-table-header {
@@ -1136,7 +1136,7 @@
 
 .order-line-item-group-header-collapsed {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 156px 104px 120px minmax(124px, auto);
+  grid-template-columns: minmax(0, 1fr) 150px 156px 96px 120px minmax(124px, auto);
   align-items: center;
   gap: 0;
   padding: 0;
@@ -1151,6 +1151,11 @@
 .order-line-item-group-header-collapsed > span {
   padding: 11px 12px;
   min-width: 0;
+}
+
+.order-line-item-group-header-collapsed > .order-line-item-group-qty {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .order-line-item-group-header-label {
@@ -1303,7 +1308,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  align-items: stretch;
+  align-items: flex-start;
   min-width: 0;
 }
 
@@ -1318,6 +1323,34 @@
 
 .order-line-item-price-cell .number-stepper {
   width: 100%;
+  max-width: 120px;
+}
+
+.order-detail-table-wide .order-detail-table-row > .order-line-item-price-cell {
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.order-detail-table .order-line-item-qty-cell,
+.order-detail-table .order-line-item-qty-entry-field {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.order-detail-table .number-stepper.line-item-inline-input,
+.order-detail-table .number-stepper .number-stepper-controls {
+  padding: 0;
+  border-bottom: 0;
+  font-weight: 400;
+}
+
+.order-detail-table .number-stepper.line-item-inline-input {
+  background: var(--bg-surface-subtle);
+  border-bottom: 1px solid var(--color-line-input);
+}
+
+.order-detail-table .number-stepper .number-stepper-controls {
+  background: transparent;
 }
 
 .order-detail-table-wide .order-detail-table-row > div {

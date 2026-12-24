@@ -28,7 +28,8 @@ Related: [ORDER_FLOW.md](./ORDER_FLOW.md) · [SALE_CARD.md](./SALE_CARD.md) · [
 - Accepted device must not be auto-added to `Products`.
 - `Device` is shown as a compact change control in repair order cards.
 - `Change` near `Device` opens a modal based on active `Clients goods` (`client-devices`) for current client.
-- Device search in the modal uses the same global active `Clients goods` lookup as `Create order -> Device #1`; empty search may show current-client devices.
+- Empty device search lists the current client's active `Clients goods` rows from the loaded collection.
+- A typed device query (2+ characters) uses global `GET /client-devices?query=` (`searchText`). `PUT` and merge refresh `searchText`, so a device renamed in `Clients goods` is found by its new name. Rows last written before that refresh need `npm run backfill:client-device-search-text --prefix backend` before the new name matches. This is not the `Device #1` lookup: that field filters the full list by current `name` and does not read `searchText`.
 - Modal allows selecting an existing client device or creating a new one, then applying it to the order-card draft.
 - Each listed client device also has an `Unbind` action:
   - if the device is not used in orders/sales (`canRemove = true`), unbind deletes the `client-devices` record after confirmation;
@@ -37,7 +38,7 @@ Related: [ORDER_FLOW.md](./ORDER_FLOW.md) · [SALE_CARD.md](./SALE_CARD.md) · [
 - Existing client-device editing remains in `Clients goods`; the order-card modal does not update existing device records.
 - Applying a device can optionally clear the order-specific `S/N`; preserving `S/N` is the default.
 - `Clients goods` stores unique device names per client (case-insensitive).
-- Uniqueness is enforced by canonical `nameKey` (trim + collapsed spaces + lowercase).
+- Uniqueness is enforced by canonical `nameKey` (trim + collapsed spaces + lowercase). `PUT` persists that key with the rename, so the stored key matches the name on screen.
 - Different clients may have the same device name.
 - `Clients goods` does not store or bind `S/N`.
 - On `Save changes`, selected `Device` is persisted to the order snapshot/history.
@@ -122,6 +123,11 @@ Updated 2026-11-18 (chips UX; the earlier pencil / Cancel / Save editor is remov
 - Selecting a stock suggestion that has a `serialNumber` immediately adds one atomic row (`quantity = 1`, `productId`, bound `serialNumbers[]`).
 - Selecting a catalog suggestion or a stock suggestion without `serialNumber` pre-fills the entry row; operator confirms with `Add product`; serial binding uses the `Serials` modal.
 - Product add-row grid matches the line-items table columns (`Name | Serial | Price | Qty | Warranty | Action`); the name input stretches to the full Name column; Serial column is a spacer in the add-row.
+- Desktop line-item grid (above `720px`, including the `721–1024px` table that scrolls horizontally):
+  - Products (`.order-detail-table-wide-product`, and the collapsed group-header fallback `.order-line-item-group-header-collapsed`): `Name minmax(0, 1fr) | Serial 150px | Price 156px | Qty 96px | Warranty 120px | Action minmax(124px, auto)`.
+  - Services (`.order-detail-table-wide-service`, no Serial column): `Name minmax(0, 1fr) | Price 156px | Qty 96px | Warranty 120px | Action minmax(124px, auto)`.
+  - Price stays `156px` so the column header keeps the retail/wholesale toggle on one line beside the Price label (product R/W, service R/W1/W2). The price stepper on existing rows and the add row is left-aligned in that cell and capped at `120px`. Qty cells use `6px` horizontal padding, so the qty stepper is about `84px`. Collapsed group unit price and quantity stay in those columns, left-aligned with the steppers, and the currency string is not max-width capped.
+  - At `≤720px` the table stacks into cards. Price and qty inputs are the full width of the card.
 - Price entry uses `ProductSalePriceField` in `compact` mode (R/W above stepper, no duplicate **Price** label under the table header). Price `+/-` buttons use the global 1 UAH step (`PRICE_STEPPER_STEP`); see `SALE_FLOW.md` §Price Stepper.
 - Service add-row and focused existing service lines use the Services price **column header** for **R / W1 / W2** when the catalog service has wholesale options. See [SALE_FLOW.md](./SALE_FLOW.md#service-wholesale-price-toggle).
 - Catalog suggestion selection with matching selectable warehouse stock by `name` resolves to stock pre-fill (`selectedProductId` for retail price and R/W when wholesale is configured) via `findSelectableStockProductByName`, using the same Stock balances and `GET /sales/occupied-serials` gate as serial search. Catalog-only rows stay unchanged when no stock match exists. When the operator confirms `Add product` with `qty > 1`, the saved line item omits `productId` until serial binding; after bind/split each row becomes atomic.

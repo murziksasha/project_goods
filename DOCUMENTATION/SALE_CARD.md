@@ -41,11 +41,9 @@ Related: [SALE_FLOW.md](./SALE_FLOW.md) · [ORDER_CARD.md](./ORDER_CARD.md) · [
 ## Line Items Table
 
 - Table columns:
-  - `Name`
-  - `Price`
-  - `Qty`
-  - `Warranty`
-  - `Action`
+  - Products: `Name | Serial | Price | Qty | Warranty | Action`
+  - Services: `Name | Price | Qty | Warranty | Action`
+- Track sizes match the opened repair card. Price stays `156px` for the header retail/wholesale toggle, the price stepper is capped at `120px` inside that column, and Qty is `96px`. See [ORDER_CARD.md → Products section](./ORDER_CARD.md#products-section). At `≤720px` the same panel stacks into cards.
 - A sale created from `Sales order` shows that same unit price in the `Price` column (see [SALE_FLOW.md §Price Transfer From Create Form To Sale Card](./SALE_FLOW.md#price-transfer-from-create-form-to-sale-card-2026-05-20)).
 - The `Products` header `×N` amount stays `sum(price × qty)`.
 - Product and service rows use unified `Remove` action label.

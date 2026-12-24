@@ -1446,6 +1446,22 @@
     min-width: 0;
   }
 
+  .order-line-item-price-cell .number-stepper {
+    width: 100%;
+    max-width: none;
+  }
+
+  .order-detail-table-wide .order-detail-table-row > .order-line-item-price-cell,
+  .order-detail-table-wide .order-detail-table-entry-row > .order-line-item-price-cell {
+    align-items: center;
+  }
+
+  .order-detail-table .order-line-item-qty-cell,
+  .order-detail-table .order-line-item-qty-entry-field {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
   .order-line-item-serial-entry-spacer {
     display: none;
   }
@@ -1532,6 +1548,11 @@
 
   .order-line-item-group-header-collapsed > span {
     padding: 0;
+  }
+
+  .order-line-item-group-header-collapsed > .order-line-item-group-qty {
+    padding-left: 0;
+    padding-right: 0;
   }
 
   .order-line-item-group-serial,
