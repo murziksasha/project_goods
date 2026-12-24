@@ -275,8 +275,9 @@ Named filter presets for workspaces (orders, warehouse, clients/suppliers, produ
 - `DELETE /finance/categories/:categorySlug` — permission `finance.cashboxes.manage`. Custom categories are always removed, including when `usageCount > 0`: transactions on that slug are reassigned to `other`, then the category document is deleted. `404` if missing. `409` if system (`isSystem`). Behavior: [ACCOUNTING.md](./ACCOUNTING.md#category-settings-rules).
 - `GET /finance/transactions` - paginated finance transactions list. Query params (all optional):
   - `page` (default `1`), `pageSize` (default `30`, max `200`)
-  - `dateFrom`, `dateTo` — `YYYY-MM-DD`; when either is set, all DB rows in range are queryable (no recent-window cap)
-  - without date params: only the **200** newest matching rows are in scope
+  - `dateFrom`, `dateTo` — `YYYY-MM-DD`; when either is set, the 30-day default window is not applied and all DB rows in range are queryable
+  - without date params: defaults to the **last 30 days** (`FINANCE_TRANSACTIONS_DEFAULT_WINDOW_DAYS = 30`, inclusive of today in `Europe/Kiev`)
+  - `amountFrom`, `amountTo` — inclusive non-negative numeric bounds (`>= 0`, rounded to 2 decimals; comma or dot decimal separator) on transaction `amount`, usable independently or together
   - `type` (`deposit` | `withdraw` | `transfer`), `currency`, `fromCashboxId`, `toCashboxId`, `cashboxId`, `note`, `category` (system slug or `c_<24-hex>`)
   - `sortBy` (`date` | `type` | `amount` | `currency` | `from` | `to`), `sortDirection` (`asc` | `desc`)
   - Response: `{ items: FinanceTransaction[], total: number, page: number, pageSize: number }`; each item may include `balanceAfter` (post-tx cashbox balance for the affected side)
