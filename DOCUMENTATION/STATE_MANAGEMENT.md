@@ -73,7 +73,7 @@ For any mutation that can affect shared screens (orders, sales, stock, client de
   - `catalogCatalogProducts`: Catalog products tab
   - `catalogServices`: Catalog services tab
   - `catalogSuppliers`: Catalog suppliers tab
-  - `accountingTransactions`: Accounting transactions
+  - `accountingTransactions`: Accounting transactions (note: transaction filters themselves—`type`, `currency`, `fromCashboxId`, `toCashboxId`, `cashboxId`, `note`, `category`, `dateFrom`, `dateTo`, `amountFrom`, `amountTo`—are kept in in-memory React state only, not `localStorage` or URL query params)
   - `accountingInformation`: Accounting information, transactions detail
   - `accountingReports`: Accounting profit reports (margin table)
   - `accountingReportDetails`: Accounting profit reports (source-record detail)

@@ -1,9 +1,10 @@
 import type { SortOrder } from 'mongoose';
 import { escapeRegExp } from '../../shared/lib/query';
+import { addCalendarDays, formatKievDateKey } from '../analytics/period-utils';
 import { isFinanceCategorySlug } from './categories';
 import { transactionTypes, type TransactionType } from './model';
 
-export const FINANCE_TRANSACTIONS_DEFAULT_RECENT_LIMIT = 200;
+export const FINANCE_TRANSACTIONS_DEFAULT_WINDOW_DAYS = 30;
 export const FINANCE_TRANSACTIONS_DEFAULT_PAGE_SIZE = 30;
 export const FINANCE_TRANSACTIONS_MAX_PAGE_SIZE = 200;
 
@@ -24,6 +25,8 @@ export type ListFinanceTransactionsOptions = {
   pageSize: number;
   dateFrom?: string;
   dateTo?: string;
+  amountFrom?: number;
+  amountTo?: number;
   type?: TransactionType;
   currency?: string;
   fromCashboxId?: string;
@@ -48,6 +51,15 @@ const parsePositiveInt = (value: unknown, fallback: number) => {
 const parseDateKey = (value: unknown) => {
   const normalized = String(value ?? '').trim();
   return DATE_KEY_PATTERN.test(normalized) ? normalized : undefined;
+};
+
+const parseNonNegativeAmount = (value: unknown): number | undefined => {
+  if (value === undefined || value === null) return undefined;
+  const normalized = String(value).trim().replace(',', '.');
+  if (!normalized) return undefined;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return Math.round(parsed * 100) / 100;
 };
 
 const parseSortField = (value: unknown): FinanceTransactionSortField => {
@@ -79,6 +91,11 @@ const parseCategory = (value: unknown) => {
   return isFinanceCategorySlug(normalized) ? normalized : undefined;
 };
 
+export const getDefaultFinanceTransactionsDateFrom = (now: Date = new Date()) => {
+  const todayKey = formatKievDateKey(now);
+  return addCalendarDays(todayKey, -(FINANCE_TRANSACTIONS_DEFAULT_WINDOW_DAYS - 1));
+};
+
 export const parseListFinanceTransactionsQuery = (
   query: Record<string, unknown> = {},
 ): ListFinanceTransactionsOptions => ({
@@ -93,6 +110,8 @@ export const parseListFinanceTransactionsQuery = (
   ),
   dateFrom: parseDateKey(query.dateFrom),
   dateTo: parseDateKey(query.dateTo),
+  amountFrom: parseNonNegativeAmount(query.amountFrom),
+  amountTo: parseNonNegativeAmount(query.amountTo),
   type: parseTransactionType(query.type),
   currency: String(query.currency ?? '').trim().toUpperCase() || undefined,
   fromCashboxId: parseObjectId(query.fromCashboxId),
@@ -108,6 +127,7 @@ export type FinanceTransactionsMongoFilter = Record<string, unknown>;
 
 export const buildFinanceTransactionsFilter = (
   options: ListFinanceTransactionsOptions,
+  now: Date = new Date(),
 ): FinanceTransactionsMongoFilter => {
   const filter: FinanceTransactionsMongoFilter = {};
 
@@ -145,6 +165,17 @@ export const buildFinanceTransactionsFilter = (
     filter.category = options.category;
   }
 
+  if (options.amountFrom !== undefined || options.amountTo !== undefined) {
+    const amount: Record<string, number> = {};
+    if (options.amountFrom !== undefined) {
+      amount.$gte = options.amountFrom;
+    }
+    if (options.amountTo !== undefined) {
+      amount.$lte = options.amountTo;
+    }
+    filter.amount = amount;
+  }
+
   if (options.dateFrom || options.dateTo) {
     const transactionDate: Record<string, Date> = {};
     if (options.dateFrom) {
@@ -154,6 +185,11 @@ export const buildFinanceTransactionsFilter = (
       transactionDate.$lte = new Date(`${options.dateTo}T23:59:59.999Z`);
     }
     filter.transactionDate = transactionDate;
+  } else {
+    const defaultDateFrom = getDefaultFinanceTransactionsDateFrom(now);
+    filter.transactionDate = {
+      $gte: new Date(`${defaultDateFrom}T00:00:00.000Z`),
+    };
   }
 
   return filter;

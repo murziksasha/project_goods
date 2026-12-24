@@ -676,6 +676,16 @@
     flex: 1 1 100%;
   }
 
+  .finance-transactions-amount-filter {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .finance-transactions-amount-input {
+    flex: 1 1 0;
+    width: auto;
+  }
+
   .orders-search-group {
     width: 100%;
     max-width: none;
@@ -1916,6 +1926,7 @@
 
   .finance-transactions-cashbox-select,
   .finance-transactions-category-select,
+  .finance-transactions-amount-filter,
   .finance-transactions-search {
     width: 100%;
     min-width: 0;

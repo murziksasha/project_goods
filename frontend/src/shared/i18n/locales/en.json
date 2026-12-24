@@ -3250,7 +3250,15 @@
       "noteModalCharCount": "{{count}}/300",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Saving..."
+      "saving": "Saving...",
+      "amountFrom": "Amount from",
+      "amountTo": "Amount to",
+      "amountFromPlaceholder": "Amount from",
+      "amountToPlaceholder": "Amount to",
+      "amountFromAriaLabel": "Filter transactions by minimum amount",
+      "amountToAriaLabel": "Filter transactions by maximum amount",
+      "applyAmountFilterAriaLabel": "Apply amount filter",
+      "clearAmountFilterAriaLabel": "Clear amount filter"
     },
     "financeSettings": {
       "cashboxes": "Cashboxes",

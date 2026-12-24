@@ -31,11 +31,8 @@ import { ensureDefaultCashbox, listCashboxes } from './cashboxes';
 import { computeBalanceAfterByTransactionId } from './balance-after';
 import {
   buildFinanceTransactionsFilter,
-  FINANCE_TRANSACTIONS_DEFAULT_RECENT_LIMIT,
   getFinanceTransactionsSort,
-  hasFinanceTransactionsDateFilter,
   parseListFinanceTransactionsQuery,
-  type ListFinanceTransactionsOptions,
 } from './list-transactions-query';
 import { HttpError } from '../../shared/lib/errors';
 import { loadTransactionsForBalanceAfter } from './period-snapshot';
@@ -477,43 +474,18 @@ export const updateFinanceTransactionNote = async (
 
 export {
   FINANCE_TRANSACTIONS_DEFAULT_PAGE_SIZE,
-  FINANCE_TRANSACTIONS_DEFAULT_RECENT_LIMIT,
+  FINANCE_TRANSACTIONS_DEFAULT_WINDOW_DAYS,
   FINANCE_TRANSACTIONS_MAX_PAGE_SIZE,
   parseListFinanceTransactionsQuery,
   type ListFinanceTransactionsOptions,
 } from './list-transactions-query';
-
-const resolveEffectiveTransactionsFilter = async (
-  options: ListFinanceTransactionsOptions,
-) => {
-  const filter = buildFinanceTransactionsFilter(options);
-
-  if (hasFinanceTransactionsDateFilter(options)) {
-    return filter;
-  }
-
-  const recentRows = await FinanceTransaction.find(filter)
-    .sort({ transactionDate: -1, createdAt: -1 })
-    .limit(FINANCE_TRANSACTIONS_DEFAULT_RECENT_LIMIT)
-    .select({ _id: 1 })
-    .lean<Array<{ _id: FinanceTransactionDocument['_id'] }>>();
-
-  if (recentRows.length === 0) {
-    return { _id: { $in: [] } };
-  }
-
-  return {
-    ...filter,
-    _id: { $in: recentRows.map((row) => row._id) },
-  };
-};
 
 export const listFinanceTransactions = async (
   rawQuery: Record<string, unknown> = {},
 ) => {
   await ensureDefaultCashbox();
   const options = parseListFinanceTransactionsQuery(rawQuery);
-  const effectiveFilter = await resolveEffectiveTransactionsFilter(options);
+  const effectiveFilter = buildFinanceTransactionsFilter(options);
   const sort = getFinanceTransactionsSort(options);
   const skip = (options.page - 1) * options.pageSize;
 
