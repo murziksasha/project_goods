@@ -1,5 +1,6 @@
 import {
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -432,5 +433,37 @@ describe('ClientsSuppliersWorkspace suppliers filters', () => {
     await waitFor(() => {
       expect(onMergeSuppliers).toHaveBeenCalledWith('s-1', 's-2');
     });
+  });
+
+  it('renders section tabs as clean anchor links and only intercepts plain left-clicks', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=clients&clientsTab=clients&saleId=sale-1',
+    );
+    renderWorkspace([]);
+
+    const clientsTab = screen.getByRole('tab', { name: /Clients/i });
+    const suppliersTab = screen.getByRole('tab', { name: /Suppliers/i });
+
+    expect(clientsTab.tagName).toBe('A');
+    expect(clientsTab).toHaveAttribute('href', '/?page=clients&clientsTab=clients');
+    expect(suppliersTab.tagName).toBe('A');
+    expect(suppliersTab).toHaveAttribute('href', '/?page=clients&clientsTab=suppliers');
+
+    const ctrlClick = createEvent.click(suppliersTab, { button: 0, ctrlKey: true });
+    fireEvent(suppliersTab, ctrlClick);
+    expect(ctrlClick.defaultPrevented).toBe(false);
+    expect(suppliersTab).toHaveAttribute('aria-selected', 'false');
+
+    const middleClick = createEvent.click(suppliersTab, { button: 1 });
+    fireEvent(suppliersTab, middleClick);
+    expect(middleClick.defaultPrevented).toBe(false);
+    expect(suppliersTab).toHaveAttribute('aria-selected', 'false');
+
+    const plainClick = createEvent.click(suppliersTab, { button: 0 });
+    fireEvent(suppliersTab, plainClick);
+    expect(plainClick.defaultPrevented).toBe(true);
+    expect(suppliersTab).toHaveAttribute('aria-selected', 'true');
   });
 });

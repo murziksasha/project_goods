@@ -1,5 +1,9 @@
 import type React from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  getDashboardHref,
+  isPlainLeftClick,
+} from '../../../../shared/config/routing';
 import type { AccountingTab } from '../../model/accounting';
 
 export interface AccountingTabsProps {
@@ -34,17 +38,21 @@ export const AccountingTabs: React.FC<AccountingTabsProps> = ({
   <div className='finance-tabs-row'>
     <div className='orders-tabs' role='tablist' aria-label={t('accounting.tabs.ariaLabel')}>
       {accountingTabs.map(([key, labelKey]) => (
-        <button
+        <a
           key={key}
-          type='button'
+          href={getDashboardHref('accounting', { accountingTab: key })}
           role='tab'
           id={`accounting-tab-${key}`}
           aria-selected={activeTab === key}
           className={activeTab === key ? 'orders-tab orders-tab-active' : 'orders-tab'}
-          onClick={() => onTabChange(key)}
+          onClick={(event) => {
+            if (!isPlainLeftClick(event)) return;
+            event.preventDefault();
+            onTabChange(key);
+          }}
         >
           {t(labelKey)}
-        </button>
+        </a>
       ))}
     </div>
     {showSettingsButton ? (

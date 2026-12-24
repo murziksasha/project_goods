@@ -1,6 +1,12 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  getClientsTabFromUrl,
+  getDashboardHref,
+  isPlainLeftClick,
+  type ClientsTab,
+} from '../../../../shared/config/routing';
 import { formatDateTime } from '../../../../shared/lib/format';
 import {
   CompactPaginationPanel,
@@ -241,6 +247,11 @@ export interface ClientsSuppliersWorkspaceProps {
     payload: ClientDeviceFormValues,
   ) => Promise<boolean>;
   onDeleteClientDevice: (deviceId: string) => Promise<boolean>;
+  syncedClientsTab?: ClientsTab | null;
+  onNavigateClientsTab?: (
+    tab: ClientsTab,
+    options?: { replace?: boolean; previousTab?: ClientsTab },
+  ) => void;
 }
 
 export const ClientsSuppliersWorkspace: React.FC<
@@ -278,10 +289,15 @@ export const ClientsSuppliersWorkspace: React.FC<
   clientDevices,
   onUpdateClientDevice,
   onDeleteClientDevice,
+  syncedClientsTab = null,
+  onNavigateClientsTab,
 }) => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<TabKey>(
-    getStoredClientsSuppliersTab,
+    () =>
+      syncedClientsTab ??
+      getClientsTabFromUrl() ??
+      getStoredClientsSuppliersTab(),
   );
   const [isSupplierFilterOpen, setIsSupplierFilterOpen] =
     useState(false);
@@ -617,6 +633,12 @@ export const ClientsSuppliersWorkspace: React.FC<
   }, [filteredSuppliers.length, suppliersPage, suppliersPageSize]);
 
   useEffect(() => {
+    if (syncedClientsTab) {
+      setActiveTab(syncedClientsTab);
+    }
+  }, [syncedClientsTab]);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem(
         clientsSuppliersTabStorageKey,
@@ -626,6 +648,12 @@ export const ClientsSuppliersWorkspace: React.FC<
       // Ignore localStorage write errors.
     }
   }, [activeTab]);
+
+  const handleTabChange = (nextTab: TabKey) => {
+    const previousTab = activeTab;
+    setActiveTab(nextTab);
+    onNavigateClientsTab?.(nextTab, { previousTab });
+  };
 
   useEffect(() => {
     window.localStorage.setItem(
@@ -640,7 +668,7 @@ export const ClientsSuppliersWorkspace: React.FC<
         activeTab={activeTab}
         clientsCount={clients.length}
         suppliersCount={suppliers.length}
-        onChange={setActiveTab}
+        onChange={handleTabChange}
       />
 
       {activeTab === 'clients' ? (
@@ -805,9 +833,9 @@ const ClientsSuppliersTabs = ({
       aria-label={t('clients.tabs.clientsAndSuppliers')}
     >
       {clientsSuppliersTabs.map((tab) => (
-        <button
+        <a
           key={tab.key}
-          type='button'
+          href={getDashboardHref('clients', { clientsTab: tab.key })}
           role='tab'
           aria-selected={activeTab === tab.key}
           className={
@@ -815,13 +843,17 @@ const ClientsSuppliersTabs = ({
               ? 'orders-tab orders-tab-active'
               : 'orders-tab'
           }
-          onClick={() => onChange(tab.key)}
+          onClick={(event) => {
+            if (!isPlainLeftClick(event)) return;
+            event.preventDefault();
+            onChange(tab.key);
+          }}
         >
           {t('clients.tabs.withCount', {
             label: t(tab.labelKey),
             count: counts[tab.key],
           })}
-        </button>
+        </a>
       ))}
     </div>
   );

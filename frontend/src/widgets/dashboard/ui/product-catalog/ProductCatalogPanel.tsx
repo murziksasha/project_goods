@@ -1,6 +1,11 @@
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  getCatalogTabFromUrl,
+  getDashboardHref,
+  isPlainLeftClick,
+} from '../../../../shared/config/routing';
 import i18n from '../../../../shared/i18n/config';
 import type { Employee } from '../../../../entities/employee';
 import type { ClientDevice } from '../../../../entities/client-device';
@@ -158,6 +163,11 @@ export interface ProductCatalogPanelProps {
     sourceSupplierId: string,
     draftNote?: string,
   ) => Promise<boolean>;
+  syncedCatalogTab?: CatalogTab | null;
+  onNavigateCatalogTab?: (
+    tab: CatalogTab,
+    options?: { replace?: boolean; previousTab?: CatalogTab },
+  ) => void;
 }
 
 export const ProductCatalogPanel: React.FC<
@@ -207,6 +217,8 @@ export const ProductCatalogPanel: React.FC<
   onMergeCatalogProduct,
   onMergeService,
   onMergeSupplier,
+  syncedCatalogTab = null,
+  onNavigateCatalogTab,
 }) => {
   void productForm;
   void isProductSaving;
@@ -223,6 +235,8 @@ export const ProductCatalogPanel: React.FC<
   const { t } = useTranslation();
 
   const [activeTab, setActiveTab] = useState<CatalogTab>(() => {
+    const urlTab = syncedCatalogTab ?? getCatalogTabFromUrl();
+    if (urlTab) return urlTab;
     const storedTab = window.localStorage.getItem(
       catalogTabStorageKey,
     );
@@ -233,6 +247,18 @@ export const ProductCatalogPanel: React.FC<
       ? storedTab
       : 'products';
   });
+
+  useEffect(() => {
+    if (syncedCatalogTab) {
+      setActiveTab(syncedCatalogTab);
+    }
+  }, [syncedCatalogTab]);
+
+  const handleTabChange = (nextTab: CatalogTab) => {
+    const previousTab = activeTab;
+    setActiveTab(nextTab);
+    onNavigateCatalogTab?.(nextTab, { previousTab });
+  };
   const [productsPage, setProductsPage] = useState(1);
   const [productsPageSize, setProductsPageSize] =
     useStoredPageSize('catalogProducts');
@@ -834,19 +860,24 @@ export const ProductCatalogPanel: React.FC<
         aria-label={t('catalog.tabsAriaLabel')}
       >
         {tabs.map((tab) => (
-          <button
+          <a
             key={tab.key}
-            type='button'
+            href={getDashboardHref('catalog', { catalogTab: tab.key })}
+            role='tab'
             aria-selected={tab.key === activeTab}
             className={
               tab.key === activeTab
                 ? 'orders-tab orders-tab-active'
                 : 'orders-tab'
             }
-            onClick={() => setActiveTab(tab.key)}
+            onClick={(event) => {
+              if (!isPlainLeftClick(event)) return;
+              event.preventDefault();
+              handleTabChange(tab.key);
+            }}
           >
             {t(tab.labelKey)}
-          </button>
+          </a>
         ))}
       </div>
 

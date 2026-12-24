@@ -1,5 +1,6 @@
 import {
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -341,7 +342,7 @@ describe('ProductCatalogPanel client devices search', () => {
       ).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Products' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Products' }));
 
     expect(
       screen
@@ -358,7 +359,7 @@ describe('ProductCatalogPanel client devices search', () => {
 
     renderPanel({ onServiceCancelEdit });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Services' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Services' }));
     fireEvent.click(
       screen.getByRole('button', { name: 'Create service' }),
     );
@@ -412,7 +413,7 @@ describe('ProductCatalogPanel client devices search', () => {
     });
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Suppliers' }),
+      screen.getByRole('tab', { name: 'Suppliers' }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
     fireEvent.change(screen.getByLabelText('Status'), {
@@ -450,7 +451,7 @@ describe('ProductCatalogPanel client devices search', () => {
       screen.queryByText('Robot vacuum'),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Products' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Products' }));
     expect(screen.getByText('Coffee filter')).toBeInTheDocument();
     expect(screen.getByText('Power cable')).toBeInTheDocument();
   });
@@ -479,13 +480,13 @@ describe('ProductCatalogPanel client devices search', () => {
       screen.getByRole('columnheader', { name: 'Status' }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Products' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Products' }));
     expect(
       screen.getByRole('columnheader', { name: 'Last seen' }),
     ).toBeInTheDocument();
     expect(screen.getByText('Mesh')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Services' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Services' }));
     expect(
       screen.getByRole('columnheader', { name: 'Price' }),
     ).toBeInTheDocument();
@@ -496,7 +497,7 @@ describe('ProductCatalogPanel client devices search', () => {
     expect(screen.getByText('Board repair')).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Suppliers' }),
+      screen.getByRole('tab', { name: 'Suppliers' }),
     );
     expect(
       screen.getByRole('columnheader', { name: 'Phone' }),
@@ -539,7 +540,7 @@ describe('ProductCatalogPanel client devices search', () => {
     ).not.toBeInTheDocument();
 
     // 2. Products tab
-    fireEvent.click(screen.getByRole('button', { name: 'Products' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Products' }));
     const productMergeButton = screen.getByRole('button', {
       name: 'Merge',
     });
@@ -552,7 +553,7 @@ describe('ProductCatalogPanel client devices search', () => {
     ).not.toBeInTheDocument();
 
     // 3. Services tab
-    fireEvent.click(screen.getByRole('button', { name: 'Services' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Services' }));
     const serviceMergeButton = screen.getByRole('button', {
       name: 'Merge',
     });
@@ -566,7 +567,7 @@ describe('ProductCatalogPanel client devices search', () => {
 
     // 4. Suppliers tab
     fireEvent.click(
-      screen.getByRole('button', { name: 'Suppliers' }),
+      screen.getByRole('tab', { name: 'Suppliers' }),
     );
     const supplierMergeButton = screen.getByRole('button', {
       name: 'Merge',
@@ -578,5 +579,37 @@ describe('ProductCatalogPanel client devices search', () => {
     expect(
       screen.queryByText('Merge suppliers'),
     ).not.toBeInTheDocument();
+  });
+
+  it('renders catalog tabs as clean anchor links and only intercepts plain left-clicks', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=catalog&catalogTab=products&saleId=sale-1',
+    );
+    renderPanel({});
+
+    const productsTab = screen.getByRole('tab', { name: 'Client devices' });
+    const servicesTab = screen.getByRole('tab', { name: 'Services' });
+
+    expect(productsTab.tagName).toBe('A');
+    expect(productsTab).toHaveAttribute('href', '/?page=catalog&catalogTab=products');
+    expect(servicesTab.tagName).toBe('A');
+    expect(servicesTab).toHaveAttribute('href', '/?page=catalog&catalogTab=services');
+
+    const ctrlClick = createEvent.click(servicesTab, { button: 0, ctrlKey: true });
+    fireEvent(servicesTab, ctrlClick);
+    expect(ctrlClick.defaultPrevented).toBe(false);
+    expect(servicesTab).toHaveAttribute('aria-selected', 'false');
+
+    const middleClick = createEvent.click(servicesTab, { button: 1 });
+    fireEvent(servicesTab, middleClick);
+    expect(middleClick.defaultPrevented).toBe(false);
+    expect(servicesTab).toHaveAttribute('aria-selected', 'false');
+
+    const plainClick = createEvent.click(servicesTab, { button: 0 });
+    fireEvent(servicesTab, plainClick);
+    expect(plainClick.defaultPrevented).toBe(true);
+    expect(servicesTab).toHaveAttribute('aria-selected', 'true');
   });
 });

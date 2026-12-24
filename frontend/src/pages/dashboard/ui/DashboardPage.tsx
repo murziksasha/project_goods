@@ -79,7 +79,12 @@ import {
   isClientCardOverlayHistoryState,
   navigateDashboard,
   parseDashboardLocationFromWindow,
+  type CatalogTab,
+  type ClientsTab,
   type DashboardLocation,
+  type EmployeesTab,
+  type SettingsTab,
+  type WarehouseTab,
 } from '../model/dashboard-navigation';
 import {
   getClientStatsMap,
@@ -384,6 +389,26 @@ export const DashboardPage: React.FC = () => {
     useState<AccountingTab | null>(
       () => parseDashboardLocationFromWindow().accountingTab,
     );
+  const [syncedWarehouseTab, setSyncedWarehouseTab] =
+    useState<WarehouseTab | null>(
+      () => parseDashboardLocationFromWindow().warehouseTab,
+    );
+  const [syncedCatalogTab, setSyncedCatalogTab] =
+    useState<CatalogTab | null>(
+      () => parseDashboardLocationFromWindow().catalogTab,
+    );
+  const [syncedClientsTab, setSyncedClientsTab] =
+    useState<ClientsTab | null>(
+      () => parseDashboardLocationFromWindow().clientsTab,
+    );
+  const [syncedSettingsTab, setSyncedSettingsTab] =
+    useState<SettingsTab | null>(
+      () => parseDashboardLocationFromWindow().settingsTab,
+    );
+  const [syncedEmployeesTab, setSyncedEmployeesTab] =
+    useState<EmployeesTab | null>(
+      () => parseDashboardLocationFromWindow().employeesTab,
+    );
   const productSales = state.sales.filter(isProductSale);
   const repairOrders = state.sales.filter(isRepairOrder);
   const canCreateOrders =
@@ -509,6 +534,16 @@ export const DashboardPage: React.FC = () => {
             : null,
         accountingTab:
           activePage === 'accounting' ? parsed.accountingTab : null,
+        warehouseTab:
+          activePage === 'warehouse' ? parsed.warehouseTab : null,
+        catalogTab:
+          activePage === 'catalog' ? parsed.catalogTab : null,
+        clientsTab:
+          activePage === 'clients' ? parsed.clientsTab : null,
+        settingsTab:
+          activePage === 'settings' ? parsed.settingsTab : null,
+        employeesTab:
+          activePage === 'employees' ? parsed.employeesTab : null,
         clientCard: activePage === 'orders' ? clientCardId : null,
       };
     }, [
@@ -541,13 +576,18 @@ export const DashboardPage: React.FC = () => {
       );
       setSyncedAccountingTab(location.accountingTab);
       accountingPopstateSyncRef.current?.(location.accountingTab);
+      setSyncedWarehouseTab(location.warehouseTab);
+      setSyncedCatalogTab(location.catalogTab);
+      setSyncedClientsTab(location.clientsTab);
+      setSyncedSettingsTab(location.settingsTab);
+      setSyncedEmployeesTab(location.employeesTab);
     },
     [],
   );
   const navigateTo = useCallback(
     (
       next: Partial<DashboardLocation>,
-      options?: { replace?: boolean },
+      options?: { replace?: boolean; clearAccountingSettings?: boolean },
     ) => {
       const parsed = parseDashboardLocationFromWindow();
       const location: DashboardLocation = {
@@ -556,11 +596,46 @@ export const DashboardPage: React.FC = () => {
           next.page === 'accounting' || activePage === 'accounting'
             ? (next.accountingTab ?? parsed.accountingTab)
             : null,
+        warehouseTab:
+          next.page === 'warehouse' || activePage === 'warehouse'
+            ? (next.warehouseTab ?? parsed.warehouseTab)
+            : null,
+        catalogTab:
+          next.page === 'catalog' || activePage === 'catalog'
+            ? (next.catalogTab ?? parsed.catalogTab)
+            : null,
+        clientsTab:
+          next.page === 'clients' || activePage === 'clients'
+            ? (next.clientsTab ?? parsed.clientsTab)
+            : null,
+        settingsTab:
+          next.page === 'settings' || activePage === 'settings'
+            ? (next.settingsTab ?? parsed.settingsTab)
+            : null,
+        employeesTab:
+          next.page === 'employees' || activePage === 'employees'
+            ? (next.employeesTab ?? parsed.employeesTab)
+            : null,
         ...next,
       };
 
       if (location.page !== 'accounting') {
         location.accountingTab = null;
+      }
+      if (location.page !== 'warehouse') {
+        location.warehouseTab = null;
+      }
+      if (location.page !== 'catalog') {
+        location.catalogTab = null;
+      }
+      if (location.page !== 'clients') {
+        location.clientsTab = null;
+      }
+      if (location.page !== 'settings') {
+        location.settingsTab = null;
+      }
+      if (location.page !== 'employees') {
+        location.employeesTab = null;
       }
       if (location.page !== 'orders') {
         location.clientCard = null;
@@ -876,6 +951,16 @@ export const DashboardPage: React.FC = () => {
       saleId: parsed.saleId,
       accountingTab:
         page === 'accounting' ? parsed.accountingTab : null,
+      warehouseTab:
+        page === 'warehouse' ? parsed.warehouseTab : null,
+      catalogTab:
+        page === 'catalog' ? parsed.catalogTab : null,
+      clientsTab:
+        page === 'clients' ? parsed.clientsTab : null,
+      settingsTab:
+        page === 'settings' ? parsed.settingsTab : null,
+      employeesTab:
+        page === 'employees' ? parsed.employeesTab : null,
       clientCard: page === 'orders' ? parsed.clientCard : null,
     };
 
@@ -1036,6 +1121,11 @@ export const DashboardPage: React.FC = () => {
       createOrder: null,
       saleId: null,
       accountingTab: null,
+      warehouseTab: null,
+      catalogTab: null,
+      clientsTab: null,
+      settingsTab: null,
+      employeesTab: null,
     });
   };
 
@@ -1152,14 +1242,192 @@ export const DashboardPage: React.FC = () => {
 
   const handleNavigateAccountingTab = useCallback(
     (tab: AccountingTab) => {
-      navigateTo({
-        page: 'accounting',
-        accountingTab: tab,
-        createOrder: null,
-        saleId: null,
-      });
+      navigateTo(
+        {
+          page: 'accounting',
+          accountingTab: tab,
+          createOrder: null,
+          saleId: null,
+        },
+        { clearAccountingSettings: true },
+      );
     },
     [navigateTo],
+  );
+
+  const handleNavigateWarehouseTab = useCallback(
+    (
+      tab: WarehouseTab,
+      options?: { replace?: boolean; previousTab?: WarehouseTab },
+    ) => {
+      const parsed = parseDashboardLocationFromWindow();
+      if (
+        !options?.replace &&
+        options?.previousTab &&
+        options.previousTab !== tab &&
+        parsed.page === 'warehouse' &&
+        parsed.warehouseTab === null
+      ) {
+        navigateDashboard(
+          {
+            ...buildLocationFromState(),
+            page: 'warehouse',
+            warehouseTab: options.previousTab,
+          },
+          { replace: true },
+        );
+      }
+      navigateTo(
+        {
+          page: 'warehouse',
+          warehouseTab: tab,
+          createOrder: null,
+          saleId: null,
+        },
+        { replace: options?.replace },
+      );
+    },
+    [buildLocationFromState, navigateTo],
+  );
+
+  const handleNavigateCatalogTab = useCallback(
+    (
+      tab: CatalogTab,
+      options?: { replace?: boolean; previousTab?: CatalogTab },
+    ) => {
+      const parsed = parseDashboardLocationFromWindow();
+      if (
+        !options?.replace &&
+        options?.previousTab &&
+        options.previousTab !== tab &&
+        parsed.page === 'catalog' &&
+        parsed.catalogTab === null
+      ) {
+        navigateDashboard(
+          {
+            ...buildLocationFromState(),
+            page: 'catalog',
+            catalogTab: options.previousTab,
+          },
+          { replace: true },
+        );
+      }
+      navigateTo(
+        {
+          page: 'catalog',
+          catalogTab: tab,
+          createOrder: null,
+          saleId: null,
+        },
+        { replace: options?.replace },
+      );
+    },
+    [buildLocationFromState, navigateTo],
+  );
+
+  const handleNavigateClientsTab = useCallback(
+    (
+      tab: ClientsTab,
+      options?: { replace?: boolean; previousTab?: ClientsTab },
+    ) => {
+      const parsed = parseDashboardLocationFromWindow();
+      if (
+        !options?.replace &&
+        options?.previousTab &&
+        options.previousTab !== tab &&
+        parsed.page === 'clients' &&
+        parsed.clientsTab === null
+      ) {
+        navigateDashboard(
+          {
+            ...buildLocationFromState(),
+            page: 'clients',
+            clientsTab: options.previousTab,
+          },
+          { replace: true },
+        );
+      }
+      navigateTo(
+        {
+          page: 'clients',
+          clientsTab: tab,
+          createOrder: null,
+          saleId: null,
+        },
+        { replace: options?.replace },
+      );
+    },
+    [buildLocationFromState, navigateTo],
+  );
+
+  const handleNavigateSettingsTab = useCallback(
+    (
+      tab: SettingsTab,
+      options?: { replace?: boolean; previousTab?: SettingsTab },
+    ) => {
+      const parsed = parseDashboardLocationFromWindow();
+      if (
+        !options?.replace &&
+        options?.previousTab &&
+        options.previousTab !== tab &&
+        parsed.page === 'settings' &&
+        parsed.settingsTab === null
+      ) {
+        navigateDashboard(
+          {
+            ...buildLocationFromState(),
+            page: 'settings',
+            settingsTab: options.previousTab,
+          },
+          { replace: true },
+        );
+      }
+      navigateTo(
+        {
+          page: 'settings',
+          settingsTab: tab,
+          createOrder: null,
+          saleId: null,
+        },
+        { replace: options?.replace },
+      );
+    },
+    [buildLocationFromState, navigateTo],
+  );
+
+  const handleNavigateEmployeesTab = useCallback(
+    (
+      tab: EmployeesTab,
+      options?: { replace?: boolean; previousTab?: EmployeesTab },
+    ) => {
+      const parsed = parseDashboardLocationFromWindow();
+      if (
+        !options?.replace &&
+        options?.previousTab &&
+        options.previousTab !== tab &&
+        parsed.page === 'employees' &&
+        parsed.employeesTab === null
+      ) {
+        navigateDashboard(
+          {
+            ...buildLocationFromState(),
+            page: 'employees',
+            employeesTab: options.previousTab,
+          },
+          { replace: true },
+        );
+      }
+      navigateTo(
+        {
+          page: 'employees',
+          employeesTab: tab,
+          createOrder: null,
+          saleId: null,
+        },
+        { replace: options?.replace },
+      );
+    },
+    [buildLocationFromState, navigateTo],
   );
 
   const openClientCardFromOrders = (clientId: string) => {
@@ -1843,6 +2111,8 @@ export const DashboardPage: React.FC = () => {
                 onCancelEdit={actions.resetEmployeeEditor}
                 onEdit={actions.editEmployee}
                 onDelete={actions.deleteEmployee}
+                syncedEmployeesTab={syncedEmployeesTab}
+                onNavigateEmployeesTab={handleNavigateEmployeesTab}
               />
             ) : activePage === 'clients' && canManageClients ? (
               <ClientsSuppliersWorkspace
@@ -1876,6 +2146,8 @@ export const DashboardPage: React.FC = () => {
                 clientDevices={state.clientDevices}
                 onUpdateClientDevice={actions.updateClientDeviceCard}
                 onDeleteClientDevice={actions.deleteClientDeviceCard}
+                syncedClientsTab={syncedClientsTab}
+                onNavigateClientsTab={handleNavigateClientsTab}
               />
             ) : activePage === 'settings' && canManageSettings ? (
               <SettingsPanel
@@ -1887,6 +2159,8 @@ export const DashboardPage: React.FC = () => {
                 canManageBackups={canManageBackups}
                 onChange={actions.onSettingsChange}
                 onSubmit={actions.saveSettings}
+                syncedSettingsTab={syncedSettingsTab}
+                onNavigateSettingsTab={handleNavigateSettingsTab}
               />
             ) : activePage === 'accounting' && canViewAccounting ? (
               <AccountingPanel
@@ -1957,6 +2231,8 @@ export const DashboardPage: React.FC = () => {
                 }
                 onMergeService={actions.mergeServiceCard}
                 onMergeSupplier={actions.mergeSupplierCard}
+                syncedCatalogTab={syncedCatalogTab}
+                onNavigateCatalogTab={handleNavigateCatalogTab}
               />
             ) : activePage === 'warehouse' && canManageInventory ? (
               <WarehousePanel
@@ -1991,6 +2267,8 @@ export const DashboardPage: React.FC = () => {
                 onError={actions.showError}
                 onSuccess={actions.showSuccessMessage}
                 onOpenSaleCard={openSaleFromClientCard}
+                syncedWarehouseTab={syncedWarehouseTab}
+                onNavigateWarehouseTab={handleNavigateWarehouseTab}
               />
             ) : (
               <AnalyticsHeroSection
