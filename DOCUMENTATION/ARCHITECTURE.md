@@ -65,13 +65,14 @@ Frontend использует слоистую структуру, близку�
 - финансовые действия
 - уведомления и пользовательскую обратную связь
 
-Активная вкладка dashboard синхронизируется с query-параметрами URL (`page`, `ordersTab`, `saleId`, `createOrder`, `accountingTab` и др.). Это позволяет:
+Активная вкладка dashboard синхронизируется с query-параметрами URL (`page`, `ordersTab`, `accountingTab`, `warehouseTab`, `catalogTab`, `clientsTab`, `settingsTab`, `employeesTab`, `saleId`, `createOrder`, `clientCard`). Это позволяет:
 
-- обновить страницу через F5 и остаться в текущем разделе, например `?page=orders`;
+- обновить страницу через F5 и остаться в текущем разделе и табе, например `?page=warehouse&warehouseTab=receipts`;
+- открывать любой верхнеуровневый таб любого из 7 разделов меню в новой вкладке браузера (правый клик → «Открыть в новой вкладке», средний клик, Ctrl/Cmd+клик), поскольку табы рендерятся как `<a href>` с чистым URL без открытых карточек/оверлеев;
 - делиться и открывать deep-link на конкретную карточку заказа: `?page=orders&ordersTab=orders&saleId=<id>`;
 - использовать кнопки браузера **Назад / Вперёд** внутри SPA без выхода на внешний сайт.
 
-Навигация реализована через нативный **History API** (`pushState` + `popstate`), без React Router. Пользовательские переходы добавляют записи в стек истории; `replaceState` применяется только для login/logout, нормализации URL и permission-redirect. Модуль: `frontend/src/pages/dashboard/model/dashboard-navigation.ts`. Подробности: [BROWSER_NAVIGATION.md](./BROWSER_NAVIGATION.md).
+Навигация реализована через нативный **History API** (`pushState` + `popstate`), без React Router. Пользовательские переходы добавляют записи в стек истории; `replaceState` применяется только для login/logout, нормализации URL и permission-redirect. Модуль: `frontend/src/shared/config/routing.ts` (реэкспорт в `frontend/src/pages/dashboard/model/dashboard-navigation.ts`). Подробности: [BROWSER_NAVIGATION.md](./BROWSER_NAVIGATION.md).
 
 Метка версии frontend-сборки (короткий git SHA + время сборки) показывается в левом сайдбаре под пунктом Settings только для авторизованных пользователей. Значения вшиваются при старте Vite / `vite build`; в Docker `GIT_SHA` передаётся через `npm run docker:up`. Подробности: [BUILD_VERSION_SPEC.md](./BUILD_VERSION_SPEC.md).
 

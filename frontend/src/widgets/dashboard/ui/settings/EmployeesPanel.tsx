@@ -6,10 +6,17 @@ import type {
   EmployeeFormValues,
 } from '../../../../entities/employee';
 import type { Sale } from '../../../../entities/sale';
+import {
+  getDashboardHref,
+  getEmployeesTabFromUrl,
+  isEmployeesTab,
+  isPlainLeftClick,
+  type EmployeesTab,
+} from '../../../../shared/config/routing';
 import { EmployeeInformationPanel } from './EmployeeInformationPanel';
 import { EmployeeManagementPanel } from './EmployeeManagementPanel';
 
-export type EmployeesTab = 'employees' | 'information';
+export type { EmployeesTab };
 
 const employeesTabStorageKey = 'project-goods.employees-active-tab';
 
@@ -32,10 +39,12 @@ export interface EmployeesPanelProps {
   onCancelEdit: () => void;
   onEdit: (employee: Employee) => void;
   onDelete: (employee: Employee) => void;
+  syncedEmployeesTab?: EmployeesTab | null;
+  onNavigateEmployeesTab?: (
+    tab: EmployeesTab,
+    options?: { replace?: boolean; previousTab?: EmployeesTab },
+  ) => void;
 };
-
-const isEmployeesTab = (value: string | null | undefined): value is EmployeesTab =>
-  value === 'employees' || value === 'information';
 
 export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
   employees,
@@ -53,9 +62,13 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
   onCancelEdit,
   onEdit,
   onDelete,
+  syncedEmployeesTab = null,
+  onNavigateEmployeesTab,
 }) => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<EmployeesTab>(() => {
+    const urlTab = syncedEmployeesTab ?? getEmployeesTabFromUrl();
+    if (urlTab) return urlTab;
     try {
       const stored = window.localStorage.getItem(employeesTabStorageKey);
       return isEmployeesTab(stored) ? stored : 'employees';
@@ -65,12 +78,24 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
   });
 
   useEffect(() => {
+    if (syncedEmployeesTab) {
+      setActiveTab(syncedEmployeesTab);
+    }
+  }, [syncedEmployeesTab]);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem(employeesTabStorageKey, activeTab);
     } catch {
       // Ignore localStorage write errors.
     }
   }, [activeTab]);
+
+  const handleTabChange = (nextTab: EmployeesTab) => {
+    const previousTab = activeTab;
+    setActiveTab(nextTab);
+    onNavigateEmployeesTab?.(nextTab, { previousTab });
+  };
 
   const tabs: Array<{ key: EmployeesTab; labelKey: string }> = [
     { key: 'employees', labelKey: 'employees.tabs.employees' },
@@ -81,14 +106,20 @@ export const EmployeesPanel: React.FC<EmployeesPanelProps> = ({
     <section className="employees-panel orders-page">
       <div className="orders-tabs" role="tablist" aria-label={t('employees.tabs.ariaLabel')}>
         {tabs.map((tab) => (
-          <button
+          <a
             key={tab.key}
-            type="button"
+            href={getDashboardHref('employees', { employeesTab: tab.key })}
+            role="tab"
+            aria-selected={activeTab === tab.key}
             className={activeTab === tab.key ? 'orders-tab orders-tab-active' : 'orders-tab'}
-            onClick={() => setActiveTab(tab.key)}
+            onClick={(event) => {
+              if (!isPlainLeftClick(event)) return;
+              event.preventDefault();
+              handleTabChange(tab.key);
+            }}
           >
             {t(tab.labelKey)}
-          </button>
+          </a>
         ))}
       </div>
 

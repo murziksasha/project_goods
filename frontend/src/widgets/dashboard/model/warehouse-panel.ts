@@ -288,6 +288,11 @@ export type WarehousePanelProps = {
     id: string;
     kind: 'repair' | 'sale';
   }) => void;
+  syncedWarehouseTab?: WarehouseTab | null;
+  onNavigateWarehouseTab?: (
+    tab: WarehouseTab,
+    options?: { replace?: boolean; previousTab?: WarehouseTab },
+  ) => void;
 };
 
 export const tabs: Array<{

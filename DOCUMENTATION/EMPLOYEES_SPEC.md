@@ -20,7 +20,7 @@ The Employees section (`page=employees`) is available to `owner` and employees w
 | Employees | `employees` | Create, edit, delete employees and manage permissions |
 | Information | `information` | Business report with KPIs, charts, and sortable table |
 
-Active tab is persisted in browser `localStorage` (`project-goods.employees-active-tab`).
+Active tab is addressable via `employeesTab` (`/?page=employees&employeesTab=<employees|information>`) and persisted in browser `localStorage` (`project-goods.employees-active-tab`). URL overrides `localStorage`. Each tab renders as `<a href>` (supporting native “Open link in new tab”, middle-click, Ctrl/Cmd+click, and Back/Forward history).
 
 ### Layout
 

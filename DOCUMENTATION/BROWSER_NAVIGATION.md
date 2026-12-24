@@ -30,11 +30,13 @@ parseDashboardLocation() -> applyLocationToState()
 
 ### Core module
 
-- `frontend/src/pages/dashboard/model/dashboard-navigation.ts`
+- `frontend/src/shared/config/routing.ts` (re-exported by `frontend/src/pages/dashboard/model/dashboard-navigation.ts`)
   - `parseDashboardLocation(search)` — read location from query string
   - `buildDashboardHref(location)` — build shareable URL
+  - `getDashboardHref(page, options)` — build clean sidebar and section-tab URLs (strips open cards/overlays and `accountingSettings`)
   - `navigateDashboard(location, { replace? })` — write history entry
   - `getOrderLink(saleId, kind)` — deep-link helper for order/sale cards
+  - `isPlainLeftClick(event)` — intercept plain left-clicks on `<a href>` links while letting right-click, middle-click, Ctrl/Cmd+click, and Shift+click use native browser behavior
 
 ### Orchestrator
 
@@ -62,6 +64,11 @@ All dashboard views share one path (`/` or the deployed SPA root). Section state
 | `saleId` | Order/sale detail card open | Sale document id. Omitted while `createOrder` is set. |
 | `clientCard` | Client card opened from Orders | Client id. Kept only while `page=orders`. May sit beside `saleId` or `createOrder`. Dropped on every other page, including the Clients menu. Sidebar links do not include it. |
 | `accountingTab` | `page=accounting` | `cashboxes`, `transactions`, `orders`, `information`, `reports` |
+| `warehouseTab` | `page=warehouse` | `stock`, `receipts`, `transfers`, `information`, `settings` |
+| `catalogTab` | `page=catalog` | `products`, `catalogProducts`, `services`, `suppliers` |
+| `clientsTab` | `page=clients` | `clients`, `suppliers` |
+| `settingsTab` | `page=settings` | `company`, `print`, `dashboard`, `backups`, `database` |
+| `employeesTab` | `page=employees` | `employees`, `information` |
 | `inviteToken` | Invitation registration | Unrelated to dashboard navigation; preserved on auth flows |
 
 Examples:
@@ -77,6 +84,11 @@ Examples:
 - Accounting transactions: `/?page=accounting&accountingTab=transactions`
 - Accounting reports: `/?page=accounting&accountingTab=reports`
 - Accounting information: `/?page=accounting&accountingTab=information`
+- Warehouse receipts: `/?page=warehouse&warehouseTab=receipts`
+- Catalog services: `/?page=catalog&catalogTab=services`
+- Clients suppliers: `/?page=clients&clientsTab=suppliers`
+- Settings print forms: `/?page=settings&settingsTab=print`
+- Employees information: `/?page=employees&employeesTab=information`
 
 ## pushState vs replaceState
 
@@ -90,7 +102,7 @@ Examples:
 | Close that overlay with Back, Esc, X, Cancel, or backdrop | `history.back()` when the current entry has the overlay flag. Otherwise `replaceState` strips `clientCard` (refresh / direct load). |
 | **Client list** from that overlay | `replaceState` to `page=clients` (no `clientCard`). Back returns to the previous order screen. |
 | Plain left click on an order/sale number in the client card (Clients menu, orders overlay, or Create order) | No history write on the source page. Opens `getOrderLink` in a remembered browser tab. |
-| Accounting sub-tab change | `pushState` |
+| Accounting / Warehouse / Catalog / Clients / Settings / Employees tab change | `pushState` (if the current history entry had no section tab param yet, tags it with the previous tab via `replaceState` first so Back restores it) |
 | Warehouse stock → client order link (left click) | `pushState` |
 | Login / logout / invite cleanup | `replaceState` |
 | Permission redirect to home | `replaceState` |
@@ -104,7 +116,8 @@ Duplicate entries are skipped: if the target URL equals the current URL, no hist
 - Each in-app navigation pushes a new history entry, so **Back** walks through prior dashboard views (pages, tabs, open cards) inside the SPA.
 - **Forward** restores entries after Back.
 - If Back leaves the site (e.g. returns to Google), the app was not building a client-side stack (full reloads or `replaceState`-only updates). The current implementation avoids that for normal in-app clicks.
-- Middle-click / Ctrl+click on sidebar links still opens the correct URL in a new tab (full load + SPA bootstrap). Ordinary left-click uses `preventDefault` and `navigateTo()`.
+- Middle-click / Ctrl+click / Shift+click and right-click (“Open link in new tab”) work natively on both sidebar links and all 7 top-level section tab bars (Orders, Accounting, Clients & suppliers, Warehouse, Products & Services, Settings, Employees). Every section tab (including the active tab) renders as `<a href="/?page=<section>&<sectionTab>=<tab>">` built with `getDashboardHref()` so open card/overlay params (`saleId`, `createOrder`, `clientCard`, `accountingSettings`) are stripped. Ordinary left-click uses `isPlainLeftClick()` + `preventDefault()` and switches in-app via `navigateTo()`.
+- Invalid section tab query values fall back to the first visible permitted tab of that section (with `replaceState`); forbidden Settings tabs in the URL fall back to the first visible permitted Settings tab via `replaceState`, and forbidden pages show `AccessDeniedPanel`.
 
 ## localStorage fallback
 
@@ -113,6 +126,11 @@ Duplicate entries are skipped: if the target URL equals the current URL, no hist
 - `project-goods.dashboard-page` — last active main page
 - `project-goods.orders-tab` — last orders workspace tab
 - `project-goods.accounting-tab` — last accounting sub-tab
+- `project-goods.warehouse-filters` (`activeTab`) — last warehouse tab
+- `project-goods.catalog-tab` — last catalog tab
+- `project-goods.clients-suppliers-tab` — last clients/suppliers tab
+- `project-goods.settings-tab` — last settings tab
+- `project-goods.employees-active-tab` — last employees tab
 
 Which orders workspace tabs are shown (gear checkboxes after Reports) is **not** in localStorage. It is stored per employee in MongoDB (`uiPreferences.hiddenOrdersTabs`) and loaded with `GET /auth/me`. A hidden `ordersTab` in the URL falls back to the first still-visible permitted tab.
 

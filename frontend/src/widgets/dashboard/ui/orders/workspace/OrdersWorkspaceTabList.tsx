@@ -1,6 +1,10 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  getDashboardHref,
+  isPlainLeftClick,
+} from '../../../../../shared/config/routing';
 import { orderTabs, type OrdersTab } from './orders-workspace-shared';
 
 export interface OrdersWorkspaceTabListProps {
@@ -64,9 +68,9 @@ export const OrdersWorkspaceTabList: React.FC<OrdersWorkspaceTabListProps> = ({
         {orderTabs
           .filter((tab) => visibleTabs.includes(tab.key))
           .map((tab) => (
-            <button
+            <a
               key={tab.key}
-              type="button"
+              href={getDashboardHref('orders', { ordersTab: tab.key })}
               role="tab"
               aria-selected={tab.key === activeTab}
               className={
@@ -74,10 +78,14 @@ export const OrdersWorkspaceTabList: React.FC<OrdersWorkspaceTabListProps> = ({
                   ? 'orders-tab orders-tab-active'
                   : 'orders-tab'
               }
-              onClick={() => onActiveTabChange(tab.key)}
+              onClick={(event) => {
+                if (!isPlainLeftClick(event)) return;
+                event.preventDefault();
+                onActiveTabChange(tab.key);
+              }}
             >
               {t(tab.labelKey)}
-            </button>
+            </a>
           ))}
       </div>
       {showGear ? (

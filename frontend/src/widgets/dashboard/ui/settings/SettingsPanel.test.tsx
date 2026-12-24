@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import {
   afterEach,
   beforeEach,
@@ -703,5 +703,40 @@ describe('SettingsPanel', () => {
     const toast = await screen.findByRole('status');
     expect(toast).toHaveTextContent('Backup created.');
     expect(toast).toHaveClass('toast', 'toast-success');
+  });
+
+  it('renders settings tabs as clean anchor links, preserves keyboard nav, and replaces forbidden URL tabs', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=settings&settingsTab=company&saleId=sale-1',
+    );
+    render(<SettingsPanelHarness />);
+
+    const companyTab = screen.getByRole('tab', { name: 'Company' });
+    const printTab = screen.getByRole('tab', { name: 'Print forms' });
+
+    expect(companyTab.tagName).toBe('A');
+    expect(companyTab).toHaveAttribute('href', '/?page=settings&settingsTab=company');
+    expect(printTab.tagName).toBe('A');
+    expect(printTab).toHaveAttribute('href', '/?page=settings&settingsTab=print');
+
+    const ctrlClick = createEvent.click(printTab, { button: 0, ctrlKey: true });
+    fireEvent(printTab, ctrlClick);
+    expect(ctrlClick.defaultPrevented).toBe(false);
+    expect(printTab).toHaveAttribute('aria-selected', 'false');
+
+    const middleClick = createEvent.click(printTab, { button: 1 });
+    fireEvent(printTab, middleClick);
+    expect(middleClick.defaultPrevented).toBe(false);
+    expect(printTab).toHaveAttribute('aria-selected', 'false');
+
+    const plainClick = createEvent.click(printTab, { button: 0 });
+    fireEvent(printTab, plainClick);
+    expect(plainClick.defaultPrevented).toBe(true);
+    expect(printTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowLeft' });
+    expect(companyTab).toHaveAttribute('aria-selected', 'true');
   });
 });

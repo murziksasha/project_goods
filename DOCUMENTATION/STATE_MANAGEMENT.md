@@ -118,7 +118,7 @@ For any mutation that can affect shared screens (orders, sales, stock, client de
 - This applies to the main dashboard page, `Settings`, `Accounting`, `Products & Services`, `Clients & Suppliers`, `Warehouse`, and the nested workflow tabs inside create/edit cards.
 - Nested examples that must remember their last tab: `Accounting -> Finance settings`, `Clients -> client card` (Clients menu only; `project-goods.client-card-tab`), `Clients -> create client modal`, `Orders -> order detail related block`, and `Create order -> request tabs`.
 - The client card opened from Orders (`clientCard` on `page=orders`) does not read or write that tab key. Each open starts on `Main`. Switching tabs lasts until the overlay closes.
-- URL-driven navigation still wins when the user opens a specific page/tab via route or link, but ordinary refresh should preserve the last active tab selection.
+- URL-driven navigation still wins when the user opens a specific page/tab via route or link (including opening a section tab in a new browser tab via right-click / middle-click / Ctrl+click), and opening a tab via URL also updates that section's `localStorage` last-tab preference.
 
 ## Browser Back/Forward Navigation (2026-06-22)
 
@@ -126,8 +126,8 @@ For any mutation that can affect shared screens (orders, sales, stock, client de
 - Implementation uses the native History API (`history.pushState` for user steps, `history.replaceState` for auth, permission redirects, one-time URL normalization, and the orders client-card cases in [BROWSER_NAVIGATION.md](./BROWSER_NAVIGATION.md)).
 - React Router is intentionally not used; overhead is one `popstate` listener in `DashboardPage` plus lightweight URL strings.
 - **URL is the source of truth** during `popstate`; `localStorage` tab fallbacks apply on first load / empty URL, not when traversing history.
-- Route-level state lives in query params (`page`, `ordersTab`, `saleId`, `createOrder`, `clientCard`, `accountingTab`). `clientCard` is only valid on `page=orders`. Heavy payloads (sales lists, client history, workspace data) must not be stored in `history.state`. The orders client-card overlay may store only `{ clientCardOverlay: true }` so Back closes the modal. Full rules: [BROWSER_NAVIGATION.md](./BROWSER_NAVIGATION.md).
-- Central module: `frontend/src/pages/dashboard/model/dashboard-navigation.ts`.
+- Route-level state lives in query params (`page`, `ordersTab`, `saleId`, `createOrder`, `clientCard`, `accountingTab`, `warehouseTab`, `catalogTab`, `clientsTab`, `settingsTab`, `employeesTab`). Each section tab param is valid only on its owning `page`; `clientCard` is only valid on `page=orders`. Heavy payloads (sales lists, client history, workspace data) must not be stored in `history.state`. The orders client-card overlay may store only `{ clientCardOverlay: true }` so Back closes the modal. Full rules: [BROWSER_NAVIGATION.md](./BROWSER_NAVIGATION.md).
+- Central module: `frontend/src/shared/config/routing.ts` (re-exported by `frontend/src/pages/dashboard/model/dashboard-navigation.ts`).
 - Full spec: [BROWSER_NAVIGATION.md](./BROWSER_NAVIGATION.md).
 
 ## Sidebar UI Persistence Rule (2026-05-19)
