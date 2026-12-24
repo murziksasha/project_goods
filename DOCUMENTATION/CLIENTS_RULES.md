@@ -217,7 +217,7 @@ a later feature explicitly adds phone selection per order.
 
 ## Page Layout and Tabs
 
-- The Clients & suppliers section (`page=clients`) uses the `.orders-page` shell with `.orders-tabs` and `.orders-tab`.
+- The Clients & suppliers section (`page=clients`) uses the `.orders-page` shell with `.orders-tabs` and `<a href="/?page=clients&clientsTab=<clients|suppliers>">` `.orders-tab` links (supporting right-click “Open link in new tab”, middle-click, Ctrl/Cmd+click, and Back/Forward history). `clientsTab` in the URL overrides `localStorage` (`project-goods.clients-suppliers-tab`).
 - The page tab row sits flush on the top edge of the `.orders-page` card at the same distance under the topbar as Orders.
 - The space under the tab row is 12px (`.clients-workspace > .orders-tabs { margin-bottom: 0; }` cancels double-spacing against the 12px grid gap).
 

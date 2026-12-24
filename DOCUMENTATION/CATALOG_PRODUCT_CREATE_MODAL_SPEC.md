@@ -39,7 +39,7 @@ Canonical rules: [UI_DESIGN_SYSTEM.md — Hover copy icon](./UI_DESIGN_SYSTEM.md
 
 ## Page layout and tabs
 
-- Products & Services (`page=catalog`) uses the `.orders-page` shell with `.orders-tabs` and `.orders-tab`.
+- Products & Services (`page=catalog`) uses the `.orders-page` shell with `.orders-tabs` and `<a href="/?page=catalog&catalogTab=<products|catalogProducts|services|suppliers>">` `.orders-tab` links (supporting native “Open link in new tab”, middle-click, Ctrl/Cmd+click, and Back/Forward history). `catalogTab` in the URL overrides `localStorage` (`project-goods.catalog-tab`).
 - The page tab row (`Client devices`, `Products`, `Services`, `Suppliers`) sits flush on the top edge of the `.orders-page` card.
 - `PageHeader` (title and subtitle) sits **below** the tab row with a 12px gap.
 - Catalog toolbar padding aligns with the 12px card inset (no double padding).

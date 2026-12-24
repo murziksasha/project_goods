@@ -10,7 +10,8 @@ This document defines financial behavior in the `Accounting` workspace (cashboxe
 - Active accounting sub-tab is reflected in the URL as `accountingTab` when `page=accounting` (values: `cashboxes`, `transactions`, `orders`, `information`, `reports`).
 - **Information** (`accountingTab=information`) is the cashbox snapshot (balances, today turnover). Stored `reports` from before this split is migrated once to `information`.
 - **Reports** (`accountingTab=reports`) is the profit / margin report (`GET /finance/profit-report`).
-- Switching tabs pushes a new browser history entry so **Back** / **Forward** restore the previous accounting view.
+- Every tab (including the active tab) renders as `<a href="/?page=accounting&accountingTab=<tab>">` (stripping `accountingSettings=1`) so right-click “Open link in new tab”, middle-click, and Ctrl/Cmd+click open that tab cleanly in a new browser tab.
+- Plain left-click switches tabs in-app and pushes a new browser history entry so **Back** / **Forward** restore the previous accounting view.
 - Tab changes go through the shared dashboard navigator (`DashboardPage.navigateTo`); `useAccountingPreferences` persists the tab to `localStorage` but does not own a separate `popstate` listener.
 - On history navigation, `DashboardPage` passes `syncedAccountingTab` into `AccountingPanel` to keep the UI aligned with the URL.
 
