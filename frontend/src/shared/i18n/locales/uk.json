@@ -3250,7 +3250,15 @@
       "noteModalCharCount": "{{count}}/300",
       "cancel": "Скасувати",
       "save": "Зберегти",
-      "saving": "Збереження..."
+      "saving": "Збереження...",
+      "amountFrom": "Сума від",
+      "amountTo": "Сума до",
+      "amountFromPlaceholder": "Сума від",
+      "amountToPlaceholder": "Сума до",
+      "amountFromAriaLabel": "Фільтр транзакцій за мінімальною сумою",
+      "amountToAriaLabel": "Фільтр транзакцій за максимальною сумою",
+      "applyAmountFilterAriaLabel": "Застосувати фільтр за сумою",
+      "clearAmountFilterAriaLabel": "Очистити фільтр за сумою"
     },
     "financeSettings": {
       "cashboxes": "Каси",

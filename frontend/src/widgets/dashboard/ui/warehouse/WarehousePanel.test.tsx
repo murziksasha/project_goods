@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -793,7 +794,7 @@ describe('WarehousePanel stock search cold hold and status chips', () => {
     expect(screen.queryByText('S000002')).not.toBeInTheDocument();
 
     // Switch to Stock balances, check sold row, print serial, switch chips -> check survives, sold row never enters transfer
-    fireEvent.click(screen.getByRole('button', { name: 'Stock balances' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Stock balances' }));
     await waitFor(() => {
       expect(screen.getByText('S000002')).toBeInTheDocument();
     });
@@ -838,5 +839,37 @@ describe('WarehousePanel stock search cold hold and status chips', () => {
     });
     expect(screen.getByText('S000001')).toBeInTheDocument();
     expect(screen.queryByText('S000002')).not.toBeInTheDocument();
+  });
+
+  it('renders warehouse tabs as clean anchor links and only intercepts plain left-clicks', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?page=warehouse&warehouseTab=stock&saleId=sale-1',
+    );
+    renderPanel({ products: [], sales: [] });
+
+    const stockTab = screen.getByRole('tab', { name: 'Stock balances' });
+    const receiptsTab = screen.getByRole('tab', { name: 'Receipts' });
+
+    expect(stockTab.tagName).toBe('A');
+    expect(stockTab).toHaveAttribute('href', '/?page=warehouse&warehouseTab=stock');
+    expect(receiptsTab.tagName).toBe('A');
+    expect(receiptsTab).toHaveAttribute('href', '/?page=warehouse&warehouseTab=receipts');
+
+    const ctrlClick = createEvent.click(receiptsTab, { button: 0, ctrlKey: true });
+    fireEvent(receiptsTab, ctrlClick);
+    expect(ctrlClick.defaultPrevented).toBe(false);
+    expect(receiptsTab).toHaveAttribute('aria-selected', 'false');
+
+    const middleClick = createEvent.click(receiptsTab, { button: 1 });
+    fireEvent(receiptsTab, middleClick);
+    expect(middleClick.defaultPrevented).toBe(false);
+    expect(receiptsTab).toHaveAttribute('aria-selected', 'false');
+
+    const plainClick = createEvent.click(receiptsTab, { button: 0 });
+    fireEvent(receiptsTab, plainClick);
+    expect(plainClick.defaultPrevented).toBe(true);
+    expect(receiptsTab).toHaveAttribute('aria-selected', 'true');
   });
 });

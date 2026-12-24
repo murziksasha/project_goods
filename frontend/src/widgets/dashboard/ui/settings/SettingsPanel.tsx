@@ -15,6 +15,11 @@ import {
   settingsTabStorageKey,
   type SettingsTab,
 } from '../../model/settings-panel';
+import {
+  getDashboardHref,
+  getSettingsTabFromUrl,
+  isPlainLeftClick,
+} from '../../../../shared/config/routing';
 import { Button } from '../../../../shared/ui/Button';
 import { LoadingState } from '../../../../shared/ui/LoadingState';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
@@ -37,6 +42,11 @@ export interface SettingsPanelProps {
     value: AppSettingsFormValues[K],
   ) => void;
   onSubmit: () => void;
+  syncedSettingsTab?: SettingsTab | null;
+  onNavigateSettingsTab?: (
+    tab: SettingsTab,
+    options?: { replace?: boolean; previousTab?: SettingsTab },
+  ) => void;
 };
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -48,9 +58,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   canManageBackups,
   onChange,
   onSubmit,
+  syncedSettingsTab = null,
+  onNavigateSettingsTab,
 }) => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<SettingsTab>(getStoredSettingsTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(
+    () => syncedSettingsTab ?? getSettingsTabFromUrl() ?? getStoredSettingsTab(),
+  );
   const hasCachedCompanyFields =
     form.serviceName.trim().length > 0 || form.company.trim().length > 0;
   const showCompanyLoading = !isSettingsReady && !hasCachedCompanyFields;
@@ -142,15 +156,32 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [activeTab]);
 
   useEffect(() => {
+    if (syncedSettingsTab) {
+      setActiveTab(syncedSettingsTab);
+    }
+  }, [syncedSettingsTab]);
+
+  useEffect(() => {
     if (visibleSettingsTabs.some((tab) => tab.key === activeTab)) return;
-    setActiveTab(visibleSettingsTabs[0]?.key ?? 'company');
-  }, [activeTab, visibleSettingsTabs]);
+    const fallbackTab = visibleSettingsTabs[0]?.key ?? 'company';
+    setActiveTab(fallbackTab);
+    const urlTab = getSettingsTabFromUrl();
+    if (urlTab && urlTab !== fallbackTab) {
+      onNavigateSettingsTab?.(fallbackTab, { replace: true });
+    }
+  }, [activeTab, onNavigateSettingsTab, visibleSettingsTabs]);
 
   useEffect(() => {
     if (printForms.length === 0) return;
     if (printForms.some((printForm) => printForm.id === selectedFormId)) return;
     setSelectedFormId(printForms[0].id);
   }, [printForms, selectedFormId]);
+
+  const handleTabChange = (nextTab: SettingsTab) => {
+    const previousTab = activeTab;
+    setActiveTab(nextTab);
+    onNavigateSettingsTab?.(nextTab, { previousTab });
+  };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -160,7 +191,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     const delta = event.key === 'ArrowRight' ? 1 : -1;
     const next = keys[(index + delta + keys.length) % keys.length];
     event.preventDefault();
-    setActiveTab(next);
+    handleTabChange(next);
+    document.getElementById(`settings-tab-${next}`)?.focus();
   };
 
   return (
@@ -172,9 +204,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         onKeyDown={handleTabKeyDown}
       >
         {visibleSettingsTabs.map((tab) => (
-          <button
+          <a
             key={tab.key}
-            type="button"
+            href={getDashboardHref('settings', { settingsTab: tab.key })}
             role="tab"
             id={`settings-tab-${tab.key}`}
             aria-selected={tab.key === activeTab}
@@ -185,10 +217,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 ? 'orders-tab orders-tab-active'
                 : 'orders-tab'
             }
-            onClick={() => setActiveTab(tab.key)}
+            onClick={(event) => {
+              if (!isPlainLeftClick(event)) return;
+              event.preventDefault();
+              handleTabChange(tab.key);
+            }}
           >
             {t(tab.labelKey)}
-          </button>
+          </a>
         ))}
       </div>
 

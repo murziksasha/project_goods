@@ -1,5 +1,10 @@
 import type React from 'react';
 import {
+  getDashboardHref,
+  getWarehouseTabFromUrl,
+  isPlainLeftClick,
+} from '../../../../shared/config/routing';
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -172,6 +177,8 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
   onSuccess,
   onError,
   onOpenSaleCard,
+  syncedWarehouseTab = null,
+  onNavigateWarehouseTab,
 }) => {
   const { t, i18n } = useTranslation();
   const supplierOrdersQuery = useSupplierOrdersQuery(
@@ -233,6 +240,8 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
   const [selectedStockProductIds, setSelectedStockProductIds] =
     useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<WarehouseTab>(() => {
+    const urlTab = syncedWarehouseTab ?? getWarehouseTabFromUrl();
+    if (urlTab) return urlTab;
     const parsed = readStoredWarehouseFilters(currentEmployeeId);
     return parsed.activeTab === 'stock' ||
       parsed.activeTab === 'receipts' ||
@@ -242,6 +251,18 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
       ? parsed.activeTab
       : 'stock';
   });
+
+  useEffect(() => {
+    if (syncedWarehouseTab) {
+      setActiveTab(syncedWarehouseTab);
+    }
+  }, [syncedWarehouseTab]);
+
+  const handleTabChange = (nextTab: WarehouseTab) => {
+    const previousTab = activeTab;
+    setActiveTab(nextTab);
+    onNavigateWarehouseTab?.(nextTab, { previousTab });
+  };
   const [query, setQuery] = useState(() => {
     const parsed = readStoredWarehouseFilters(currentEmployeeId);
     return parsed.query ?? '';
@@ -2257,7 +2278,7 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
         toLocationId: '',
         note: '',
       });
-      setActiveTab('transfers');
+      handleTabChange('transfers');
       return;
     }
 
@@ -2270,7 +2291,7 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
       transferBatch?.type === 'group' && transferBatch.groupId === groupId;
 
     setTransferBatch({ type: 'group', groupId });
-    setActiveTab('transfers');
+    handleTabChange('transfers');
 
     if (!isSameGroup) {
       setTransferForm({
@@ -2306,19 +2327,25 @@ export const WarehousePanel: React.FC<WarehousePanelProps> = ({
         aria-label={t('warehouse.tabs.ariaLabel')}
       >
         {tabs.map((tab) => (
-          <button
+          <a
             key={tab.key}
-            type='button'
+            href={getDashboardHref('warehouse', { warehouseTab: tab.key })}
+            role='tab'
+            aria-selected={tab.key === activeTab}
             className={
               tab.key === activeTab
                 ? 'orders-tab orders-tab-active'
                 : 'orders-tab'
             }
-            onClick={() => setActiveTab(tab.key)}
+            onClick={(event) => {
+              if (!isPlainLeftClick(event)) return;
+              event.preventDefault();
+              handleTabChange(tab.key);
+            }}
           >
             <span>{t(tab.labelKey)}</span>
             {tab.badge ? <strong className='warehouse-tab-badge'>{tab.badge}</strong> : null}
-          </button>
+          </a>
         ))}
       </div>
 

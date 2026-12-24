@@ -50,9 +50,9 @@ Invoice data sources and shared empty-table visibility rules are specified in
 | Backups     | `backups`   | `system.backups.manage`        | No          |
 | Database    | `database`  | `system.backups.manage`        | No          |
 
-Active tab is stored in `localStorage` (`project-goods.settings-tab`). If the stored tab is hidden by permission, the first visible tab is selected.
+Active tab is addressable via `settingsTab` (`/?page=settings&settingsTab=<tab>`) and stored in `localStorage` (`project-goods.settings-tab`). URL overrides `localStorage`; if an invalid or forbidden tab is requested, the first visible permitted tab is selected and the URL is normalized via `replaceState`.
 
-Tablist uses `role="tab"` / `aria-selected` / `aria-controls`. Arrow Left/Right moves the active tab. Settings page tabs use `.orders-tab` on the `.orders-page` shell. `PageHeader` (title, subtitle, and Save button) is located below the tab row, with a 12px gap under the tabs. Inner settings cards (`.settings-group`) remain inside the shell.
+Each tab renders as an `<a href>` link with `role="tab"` / `aria-selected` / `aria-controls` (supporting native “Open link in new tab”, middle-click, and Ctrl/Cmd+click; plain left-click switches in-app with `pushState`). Arrow Left/Right moves the active tab and focus. Settings page tabs use `.orders-tab` on the `.orders-page` shell. `PageHeader` (title, subtitle, and Save button) is located below the tab row, with a 12px gap under the tabs. Inner settings cards (`.settings-group`) remain inside the shell.
 
 ## Company
 

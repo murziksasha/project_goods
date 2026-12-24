@@ -1571,13 +1571,26 @@
 }
 
 .orders-tab {
+  display: inline-flex;
+  align-items: center;
   border: 0;
   background: transparent;
   color: #35516f;
   font-size: 1.03rem;
+  font-family: inherit;
+  line-height: normal;
   padding: 14px 16px;
   white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
+}
+
+.orders-tab:hover,
+.orders-tab:focus,
+.orders-tab:visited,
+.orders-tab:active {
+  text-decoration: none;
+  color: #35516f;
 }
 
 .orders-tab-active {

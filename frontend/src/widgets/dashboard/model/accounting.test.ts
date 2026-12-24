@@ -14,6 +14,8 @@ import {
   getAllowedAccountingTransactionCurrencies,
   isCashboxCurrencyUncheckLocked,
   getActiveTransactionFiltersCount,
+  normalizeTransactionAmountFilterInput,
+  parseTransactionAmountFilter,
   getBalanceAfterByTransactionId,
   getFinanceOverview,
   initialTransactionFilters,
@@ -169,13 +171,15 @@ describe('accounting model helpers', () => {
     expect(getActiveTransactionFiltersCount(filters)).toBe(2);
   });
 
-  it('maps transaction filters to finance transactions API params', () => {
+  it('maps transaction filters to finance transactions API params including amount bounds', () => {
     expect(
       toFinanceTransactionsListParams({
         filters: {
           ...initialTransactionFilters,
           dateFrom: '2026-01-01',
           dateTo: '2026-01-31',
+          amountFrom: '0',
+          amountTo: '250.5',
           type: 'transfer',
           currency: 'USD',
           fromCashboxId: 'from-1',
@@ -191,6 +195,8 @@ describe('accounting model helpers', () => {
       pageSize: 30,
       dateFrom: '2026-01-01',
       dateTo: '2026-01-31',
+      amountFrom: 0,
+      amountTo: 250.5,
       type: 'transfer',
       currency: 'USD',
       fromCashboxId: 'from-1',
@@ -200,6 +206,40 @@ describe('accounting model helpers', () => {
       sortBy: 'date',
       sortDirection: 'desc',
     });
+  });
+
+  it('parses, normalizes, counts, and filters transaction amount bounds', () => {
+    expect(parseTransactionAmountFilter('100')).toBe(100);
+    expect(parseTransactionAmountFilter('250,55')).toBe(250.55);
+    expect(parseTransactionAmountFilter('0')).toBe(0);
+    expect(parseTransactionAmountFilter('-5')).toBeUndefined();
+    expect(parseTransactionAmountFilter('')).toBeUndefined();
+    expect(normalizeTransactionAmountFilterInput(' 150,50 ')).toBe('150.5');
+    expect(normalizeTransactionAmountFilterInput('-1')).toBe('');
+
+    const t1 = createTransaction({ id: 't1', amount: 100 });
+    const t2 = createTransaction({ id: 't2', amount: 250 });
+    const t3 = createTransaction({ id: 't3', amount: 500 });
+
+    const rangeFilters = {
+      ...initialTransactionFilters,
+      amountFrom: '100',
+      amountTo: '250',
+    };
+    expect(
+      filterFinanceTransactions({
+        filters: rangeFilters,
+        selectedCashboxId: '',
+        transactions: [t1, t2, t3],
+      }).map((tx) => tx.id),
+    ).toEqual(['t1', 't2']);
+    expect(getActiveTransactionFiltersCount(rangeFilters)).toBe(2);
+    expect(
+      getActiveTransactionFiltersCount({
+        ...initialTransactionFilters,
+        amountFrom: '100',
+      }),
+    ).toBe(1);
   });
 
   it('normalizes currency activity maps without dropping required defaults', () => {

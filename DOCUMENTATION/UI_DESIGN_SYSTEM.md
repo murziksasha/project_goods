@@ -42,7 +42,7 @@ Semantic aliases (`--accent-blue`, `--line-soft`) remain for backward compatibil
 ## Page tabs and shell
 
 Every sidebar page that has tabs shares the same folder-tab lid as Orders / Kanban / Sales / Supplier Order:
-- **Rule:** Page tabs of a sidebar section are `.orders-tab` on the gray `.orders-page` card shell (`background: var(--bg-workspace); border: 1px solid var(--color-line-panel); border-radius: 10px; padding: 12px;`).
+- **Rule:** Page tabs of all 7 tabbed sidebar sections (Orders, Accounting, Clients & suppliers, Warehouse, Products & Services, Settings, Employees) are `<a href>` elements styled with `.orders-tab` (`text-decoration: none` in all states, `role="tab"`, `aria-selected`) on the gray `.orders-page` card shell (`background: var(--bg-workspace); border: 1px solid var(--color-line-panel); border-radius: 10px; padding: 12px;`). Every tab (including the active tab) exposes its clean section-tab URL so native right-click “Open link in new tab”, middle-click, and Ctrl/Cmd+click work out of the box, while plain left-click switches in-app. Nested sub-tabs and in-card tabs stay `<button>`.
 - The tab row sits on the top edge of the `.orders-page` card at the same distance under the topbar across all tabbed pages (Orders, Information, Reports, Employees, Clients, Warehouse, Catalog, Settings, and Accounting). Switching tabs does not move that row.
 - `.orders-tabs` and `.orders-tabs-row` use negative margins (`margin: -12px -12px 12px`) to cancel `.orders-page` padding and align with the card's top and side borders. When the child is a grid (e.g. Clients, Settings, Accounting), bottom margin is adjusted so the space under the tab row remains 12px. Container rows (`.orders-tabs-row`, `.finance-tabs-row`) do not set an opaque background and use `border-top-left-radius: 9px; border-top-right-radius: 9px;` so they preserve the shell's 10px rounded top corners.
 - Titles (e.g. Catalog `PageHeader`, Settings `PageHeader` including the Save button) sit **below** the tab row, never above or inside the tab strip.
@@ -215,7 +215,7 @@ From [`responsive.css`](../frontend/src/shared/styles/responsive.css):
 |------|-----------|-------|
 | Desktop | > 1024px | Default dashboard grid |
 | Tablet | 1024px | Phone shell (drawer + bottom nav); tables stack into labeled cards; Kanban shows two 50% snap columns + sticky navigator (no 86vw peek); weather widget collapsed |
-| Mobile | 720px | Stacked toolbars; create menu instead of two topbar buttons; Accounting tabs scroll/wrap; cashboxes stack; topbar title shrinks; Kanban is one full-width snap column |
+| Mobile | 720px | Stacked toolbars (including Accounting Transactions category + `amountFrom`/`amountTo` quick filter group); create menu instead of two topbar buttons; Accounting tabs scroll/wrap; cashboxes stack; topbar title shrinks; Kanban is one full-width snap column |
 | Finance refine | 530px | Extra full-width finance controls / tab padding |
 | Phone | 480px | Tighter spacing, full-width controls, smaller finance tabs/title |
 
