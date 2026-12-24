@@ -3,10 +3,7 @@ import type { SetStateAction } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../../../../shared/i18n/config';
-import {
-  WAREHOUSE_SEARCH_COMMIT_MS,
-  WarehouseToolbar,
-} from './WarehouseToolbar';
+import { WarehouseToolbar } from './WarehouseToolbar';
 
 afterEach(() => {
   cleanup();
@@ -133,6 +130,9 @@ describe('WarehouseToolbar serial printing', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'By name' })).toBeInTheDocument();
     expect(
+      screen.getByRole('button', { name: 'Search' }),
+    ).toBeInTheDocument();
+    expect(
       screen.getByPlaceholderText('Search by serial number'),
     ).toBeInTheDocument();
   });
@@ -144,6 +144,9 @@ describe('WarehouseToolbar serial printing', () => {
 
     expect(
       screen.getByRole('button', { name: 'Фільтр' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Пошук' }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('option', { name: 'За назвою' }),
@@ -255,12 +258,9 @@ describe('WarehouseToolbar serial printing', () => {
 });
 
 describe('WarehouseToolbar search commit', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+  const searchSubmit = () => screen.getByRole('button', { name: 'Search' });
 
-  it('commits the final text once after the idle delay and opens page 1', () => {
-    vi.useFakeTimers();
+  it('keeps typing local until Enter or the search button', () => {
     const { setQuery, setCurrentPage } = renderToolbar();
 
     fireEvent.change(searchInput(), { target: { value: 'a' } });
@@ -268,33 +268,33 @@ describe('WarehouseToolbar search commit', () => {
     fireEvent.change(searchInput(), { target: { value: 'abc' } });
 
     expect(setQuery).not.toHaveBeenCalled();
+    expect(setCurrentPage).not.toHaveBeenCalled();
     expect(searchInput()).toHaveValue('abc');
+    expect(searchSubmit()).toHaveClass('warehouse-search-submit-pending');
 
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS - 1);
-    expect(setQuery).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(1);
+    fireEvent.click(searchSubmit());
 
     expect(setQuery).toHaveBeenCalledTimes(1);
     expect(setQuery).toHaveBeenCalledWith('abc');
     expect(setCurrentPage).toHaveBeenCalledTimes(1);
     expect(setCurrentPage).toHaveBeenCalledWith(1);
+    expect(searchSubmit()).not.toHaveClass('warehouse-search-submit-pending');
   });
 
   it('does not reset the page when the draft returns to the committed text', () => {
-    vi.useFakeTimers();
     const { setQuery, setCurrentPage } = renderToolbar({ query: 'ab' });
 
     fireEvent.change(searchInput(), { target: { value: 'abx' } });
+    expect(searchSubmit()).toHaveClass('warehouse-search-submit-pending');
+
     fireEvent.change(searchInput(), { target: { value: 'ab' } });
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS);
 
     expect(setQuery).not.toHaveBeenCalled();
     expect(setCurrentPage).not.toHaveBeenCalled();
+    expect(searchSubmit()).not.toHaveClass('warehouse-search-submit-pending');
   });
 
   it('commits immediately on Enter and still opens page 1 when the text is unchanged', () => {
-    vi.useFakeTimers();
     const { setQuery, setCurrentPage } = renderToolbar({
       query: 'S000102',
     });
@@ -311,13 +311,9 @@ describe('WarehouseToolbar search commit', () => {
     expect(setQuery).toHaveBeenCalledTimes(1);
     expect(setQuery).toHaveBeenCalledWith('S000103');
     expect(setCurrentPage).toHaveBeenCalledTimes(2);
-
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS);
-    expect(setQuery).toHaveBeenCalledTimes(1);
   });
 
   it('clears the draft and the committed query immediately', () => {
-    vi.useFakeTimers();
     const { setQuery, setCurrentPage } = renderToolbar({ query: 'cord' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
@@ -326,13 +322,10 @@ describe('WarehouseToolbar search commit', () => {
     expect(setQuery).toHaveBeenCalledTimes(1);
     expect(setQuery).toHaveBeenCalledWith('');
     expect(setCurrentPage).toHaveBeenCalledWith(1);
-
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS);
-    expect(setQuery).toHaveBeenCalledTimes(1);
+    expect(searchSubmit()).not.toHaveClass('warehouse-search-submit-pending');
   });
 
   it('commits a pending draft when the search mode changes', () => {
-    vi.useFakeTimers();
     const { setQuery, setSearchMode, setCurrentPage } = renderToolbar();
 
     fireEvent.change(searchInput(), { target: { value: 'cord' } });
@@ -344,13 +337,10 @@ describe('WarehouseToolbar search commit', () => {
     expect(setQuery).toHaveBeenCalledWith('cord');
     expect(setSearchMode).toHaveBeenCalledWith('name');
     expect(setCurrentPage).toHaveBeenCalledWith(1);
-
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS);
-    expect(setQuery).toHaveBeenCalledTimes(1);
+    expect(searchSubmit()).not.toHaveClass('warehouse-search-submit-pending');
   });
 
   it('keeps a character typed after a commit when the old text echoes back', () => {
-    vi.useFakeTimers();
     const setQuery = vi.fn();
     const setCurrentPage = vi.fn();
 
@@ -414,7 +404,7 @@ describe('WarehouseToolbar search commit', () => {
     render(<EchoHarness />);
 
     fireEvent.change(searchInput(), { target: { value: 'ab' } });
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS);
+    fireEvent.click(searchSubmit());
     expect(setQuery).toHaveBeenCalledWith('ab');
 
     fireEvent.change(searchInput(), { target: { value: 'abc' } });
@@ -423,14 +413,14 @@ describe('WarehouseToolbar search commit', () => {
     );
 
     expect(searchInput()).toHaveValue('abc');
+    expect(searchSubmit()).toHaveClass('warehouse-search-submit-pending');
 
-    vi.advanceTimersByTime(WAREHOUSE_SEARCH_COMMIT_MS);
+    fireEvent.keyDown(searchInput(), { key: 'Enter' });
     expect(setQuery).toHaveBeenCalledTimes(2);
     expect(setQuery).toHaveBeenLastCalledWith('abc');
   });
 
   it('commits a pending draft when the toolbar unmounts', () => {
-    vi.useFakeTimers();
     const { setQuery, setCurrentPage, unmount } = renderToolbar();
 
     fireEvent.change(searchInput(), { target: { value: 'cord' } });

@@ -8,22 +8,23 @@ This document defines current warehouse requirements for stock balances, receipt
 
 - Warehouse tabs: `Stock balances`, `Receipts`, `Transfers`, `Information`, `Settings`
 - Layout: Warehouse page tabs use `.orders-tab` on the gray `.orders-page` card shell, matching Orders and Catalog. Count badges stay in normal flow inside the folder tab (`.warehouse-tab-badge`). Toolbar and receipts padding align with the 12px card inset.
-- Active tab, search, current page, stock view, and receipts view are restored per browser via `localStorage` (`project-goods.warehouse-filters`). The stored search is the committed toolbar query, not characters still inside the 300ms wait ([Toolbar search](#toolbar-search)). Page size leaves the filter blob and is managed in the device-level `project-goods.page-sizes` map (under key `warehouse`). On first run, if `warehouse` is absent from the device map, `pageSize` is seeded once from `project-goods.warehouse-filters.<employeeId>` or unscoped `project-goods.warehouse-filters` if valid (`10 | 30 | 50 | 100 | 200`); subsequent filter writes omit `pageSize`.
+- Active tab, search, current page, stock view, and receipts view are restored per browser via `localStorage` (`project-goods.warehouse-filters`). The stored search is the committed toolbar query, not characters still sitting in the input ([Toolbar search](#toolbar-search)). Page size leaves the filter blob and is managed in the device-level `project-goods.page-sizes` map (under key `warehouse`). On first run, if `warehouse` is absent from the device map, `pageSize` is seeded once from `project-goods.warehouse-filters.<employeeId>` or unscoped `project-goods.warehouse-filters` if valid (`10 | 30 | 50 | 100 | 200`); subsequent filter writes omit `pageSize`.
 - Related: [ORDER_CARD.md](./ORDER_CARD.md) · [SALE_CARD.md](./SALE_CARD.md) · [SERIAL_NUMBER_SEQUENCE_SPEC.md](./SERIAL_NUMBER_SEQUENCE_SPEC.md) · [PRINT_FORMS_SPEC.md](./PRINT_FORMS_SPEC.md) · [ORDER_FLOW.md](./ORDER_FLOW.md) · [SALE_FLOW.md](./SALE_FLOW.md) · [ACCOUNTING.md](./ACCOUNTING.md) · [index](./README.md)
 
 ### Toolbar search
 
 The warehouse toolbar search box (`WarehouseToolbar`) is shared by `Stock balances`, `Receipts`, and `Transfers`. `Information` and `Settings` do not show it.
 
-- The input keeps typed text local. Row filtering, the header summary, and pagination use only the committed query, so the caret does not wait on a full warehouse refilter.
-- The commit wait is **300ms** after the last character (`WAREHOUSE_SEARCH_COMMIT_MS`), the same pause as orders and sales search. Until that commit, the previous rows, summary, and page stay. There is no searching spinner and the table is not cleared.
+- The input keeps typed text local. Row filtering, the header summary, and pagination use only the committed query, so typing and Backspace do not refilter the table.
+- There is no idle/debounce commit. Until Enter, the trailing search button, clear, a search-mode change, or leaving for `Information` / `Settings`, the previous rows, summary, and page stay. There is no searching spinner and the table is not cleared.
 - A committed text change opens page 1. Typing back to the text already on screen does not reset the page.
-- Enter commits immediately and opens page 1, including when the text is already committed.
+- Enter and the trailing magnifier button commit immediately and open page 1, including when the text is already committed. Paste waits for one of those actions. A barcode scanner that sends Enter commits the same way.
+- The magnifier uses the primary accent while the draft is ahead of the committed query, then returns to the idle square-button look after commit.
 - The clear control commits an empty query immediately and opens page 1.
 - Changing the search mode commits any pending text immediately, applies the new mode, and opens page 1. `Receipts` has no mode dropdown.
-- Paste uses the 300ms wait.
+- Desktop search group width is capped at 320px; the magnifier sits beside it. On small viewports the cluster is full width and the magnifier stays in the same row.
 - `Models` / `Units` and the receipt `Orders` / `Lines` toggle stay immediate. The Filter panel still applies only on Apply. A search change does not clear checked rows.
-- `localStorage` stores the committed query. A reload during the 300ms wait restores the text that matches the rows still on screen. Opening `Information` or `Settings` commits any pending text so it is still there on return.
+- `localStorage` stores the committed query. A reload with uncommitted draft text restores the committed query that matches the rows still on screen. Opening `Information` or `Settings` commits any pending text so it is still there on return.
 - Match rules are unchanged. Stock rules are in §4.4. Receipt search (`filterReceiptRows`) matches receipt number, product name, supplier name, and status. Transfers reuse the stock filter.
 - Commit timing is covered by `WarehouseToolbar.test.tsx`. Stock match rules stay covered by `stock-balance.test.ts`.
 

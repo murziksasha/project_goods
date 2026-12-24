@@ -434,7 +434,6 @@
 
   .orders-search-group,
   .catalog-search-group,
-  .warehouse-search-group,
   .clients-search-group,
   .finance-transactions-search {
     max-width: none;
@@ -687,10 +686,10 @@
   .warehouse-search-group {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    width: 100%;
+    width: auto;
     max-width: none;
     min-width: 0;
-    flex: 1 1 100%;
+    flex: 1 1 auto;
     min-height: 44px;
     overflow: visible;
   }

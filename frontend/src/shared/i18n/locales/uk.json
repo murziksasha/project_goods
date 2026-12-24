@@ -3100,6 +3100,7 @@
       "filter": "Фільтр",
       "filterWithCount": "Фільтр ({{count}})",
       "clearSearch": "Очистити пошук",
+      "searchSubmit": "Пошук",
       "searchModeAria": "Шукати за",
       "statusAll": "Усі"
     },
